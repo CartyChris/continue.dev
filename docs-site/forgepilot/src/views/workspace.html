@@ -1,35 +1,104 @@
 <!-- WORKSPACE VIEW -->
 <section class="view hidden" id="workspaceView">
-  <div class="card tall">
-    <header>
-      <span id="activePath">src/app.js</span>
-      <span class="row">
-        <button class="ghost" id="aiEditBtn" title="AI edit (Continue inline edit)">✨ AI Edit</button>
-        <button class="ghost" id="previewBtn" title="Live HTML preview">👁️</button>
-        <button class="ghost" id="syntaxBtn" title="Toggle syntax highlighting">🎨</button>
-      </span>
-    </header>
-    <div class="editor-wrap">
-      <pre class="editor-hl hidden" id="editorHl" aria-hidden="true"></pre>
-      <textarea id="editor" class="editor" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
-      <div class="autocomplete hidden" id="autocompleteBox"></div>
+  <div class="ws" id="wsRoot">
+    <button type="button" class="ws-scrim" id="wsScrim" tabindex="-1" aria-hidden="true"></button>
+    <aside class="card ws-files" id="wsFiles" aria-label="Project files">
+      <div class="ws-files-head">
+        <button type="button" class="ws-switch active" id="wsShowTree" aria-pressed="true">Files</button>
+        <button type="button" class="ws-switch" id="wsShowSearch" aria-pressed="false">Search</button>
+        <button type="button" class="ghost ws-icon ws-files-close" id="wsFilesClose" data-icon="close" aria-label="Close files"></button>
+      </div>
+      <div class="ws-pane" id="wsTreePane">
+        <input id="fileFilter" type="search" placeholder="Filter files" aria-label="Filter files" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <div class="ws-tree" id="fileTree"></div>
+        <div class="ws-files-foot">
+          <button type="button" class="secondary" id="newFile2" data-icon="plus">New file</button>
+          <button type="button" class="ghost ws-icon" id="wsImport" data-icon="upload" aria-label="Import files" title="Import files"></button>
+          <button type="button" class="ghost ws-icon" id="wsExport" data-icon="download" aria-label="Export the project" title="Export the project"></button>
+        </div>
+      </div>
+      <div class="ws-pane hidden" id="wsSearchPane">
+        <div class="ws-field">
+          <input id="wsSearchText" type="search" placeholder="Search all files" aria-label="Search all files" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <button type="button" class="ghost ws-icon" id="wsSearchCase" aria-pressed="false" aria-label="Match capital letters" title="Match capital letters">Aa</button>
+          <button type="button" class="ghost ws-icon" id="wsSearchRegex" aria-pressed="false" aria-label="Use a regular expression" title="Use a regular expression">.*</button>
+        </div>
+        <input id="wsSearchInclude" placeholder="Only in, like src/**/*.js" aria-label="Only in files like" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <div class="ws-field">
+          <input id="wsSearchReplace" placeholder="Replace with" aria-label="Replace with" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <button type="button" class="secondary" id="wsReplaceAll">Replace all</button>
+        </div>
+        <p class="muted ws-search-note" id="wsSearchNote" role="status"></p>
+        <div class="ws-results" id="wsResults"></div>
+      </div>
+    </aside>
+
+    <div class="card ws-main" id="wsMain">
+      <div class="ws-head">
+        <button type="button" class="ghost ws-files-open" id="wsFilesOpen" data-icon="folder" aria-expanded="false" aria-controls="wsFiles">Files</button>
+        <div class="ws-tabs" id="wsTabs" aria-label="Open files"></div>
+        <div class="ws-tools">
+          <button type="button" class="ghost ws-icon" id="aiEditBtn" aria-label="Edit this file with AI" title="Edit this file with AI">✨</button>
+          <button type="button" class="ghost ws-icon" id="wsRun" data-icon="play" aria-label="Run this file" title="Run this file"></button>
+          <button type="button" class="ghost ws-icon" id="previewBtn" data-icon="eye" aria-label="Preview" title="Preview"></button>
+          <button type="button" class="ghost ws-icon" id="wsMore" data-icon="more" aria-label="More editor actions" title="More"></button>
+        </div>
+      </div>
+      <div class="ws-find hidden" id="wsFind" role="search" aria-label="Find in this file">
+        <div class="ws-field">
+          <input id="wsFindText" type="search" placeholder="Find in this file" aria-label="Find in this file" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <span class="muted" id="wsFindCount" role="status"></span>
+          <button type="button" class="ghost ws-icon" id="wsFindCase" aria-pressed="false" aria-label="Match capital letters" title="Match capital letters">Aa</button>
+          <button type="button" class="ghost ws-icon ws-up" id="wsFindPrevious" data-icon="chevron" aria-label="Previous match" title="Previous match"></button>
+          <button type="button" class="ghost ws-icon ws-down" id="wsFindNext" data-icon="chevron" aria-label="Next match" title="Next match"></button>
+          <button type="button" class="ghost ws-icon" id="wsFindClose" data-icon="close" aria-label="Close find" title="Close"></button>
+        </div>
+        <div class="ws-field">
+          <input id="wsFindReplace" placeholder="Replace with" aria-label="Replace with" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <button type="button" class="secondary" id="wsFindReplaceOne">Replace</button>
+          <button type="button" class="secondary" id="wsFindReplaceAll">All</button>
+        </div>
+      </div>
+      <div class="editor-wrap ws-editor" id="wsEditorBox">
+        <div class="ws-gutter" aria-hidden="true"><pre id="wsGutter"></pre></div>
+        <div class="ws-code" id="wsCode">
+          <div class="ws-layer" aria-hidden="true"><pre class="editor-hl hidden" id="editorHl"></pre></div>
+          <div class="ws-layer" aria-hidden="true"><pre class="editor-hl ws-marks hidden" id="wsMarks"></pre></div>
+          <textarea id="editor" class="editor" aria-label="Code editor" aria-describedby="wsEditorHelp" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" wrap="off" disabled></textarea>
+          <div class="ws-flash hidden" id="wsFlash" aria-hidden="true"></div>
+          <button type="button" class="autocomplete hidden" id="autocompleteBox"></button>
+          <div class="ws-none" id="wsNone">
+            <p>No file is open.</p>
+            <p class="muted">Pick one from Files, or make a new one.</p>
+            <button type="button" class="secondary" id="wsNoneNew" data-icon="plus">New file</button>
+          </div>
+        </div>
+      </div>
+      <p class="ws-help" id="wsEditorHelp">Tab indents. Press Escape, then Tab, to leave the editor.</p>
+      <div class="ws-keys" id="wsKeys" role="toolbar" aria-label="Code keys"></div>
+      <div class="ws-status">
+        <button type="button" id="wsPosition" aria-label="Go to line"></button>
+        <button type="button" id="wsConsoleOpen">Console</button>
+        <button type="button" id="autocompleteBtn" aria-pressed="false"></button>
+      </div>
+      <div class="ws-console-slot" id="wsConsoleSlot"></div>
     </div>
-  </div>
-  <div class="card">
-    <header>Project awareness</header>
-    <div class="scroll stack">
-      <div class="filetree" id="fileTree"></div>
-      <button class="secondary" id="newFile2">＋ New file</button>
-      <div class="cardlet"><strong>Context pack</strong><p class="muted" id="contextPack"></p></div>
-      <div class="cardlet">
-        <strong>Edit diff</strong>
-        <div class="diff" id="diffBox">Tap ✨ AI Edit to get a real LLM-powered rewrite of the current file, then review here.</div>
-        <div class="row" style="margin-top:8px">
-          <button class="primary" id="acceptDiff">✓ Accept</button>
-          <button class="secondary" id="rejectDiff">✕ Reject</button>
-          <button class="ghost" id="undoDiff">↶ Undo</button>
+
+    <div class="ws-side" id="wsSide">
+      <div id="changesCard"></div>
+      <div class="card" id="fileDetails">
+        <header>File details</header>
+        <div class="ws-details">
+          <strong id="activePath"></strong>
+          <p class="muted" id="wsFacts"></p>
+          <p class="muted ws-check" id="wsCheckResult" role="status"></p>
+          <div class="row">
+            <button type="button" class="secondary" id="wsCheck" data-icon="check">Check for problems</button>
+            <button type="button" class="ghost" id="wsFileMore" data-icon="more">File actions</button>
+          </div>
         </div>
       </div>
     </div>
+    <div class="ws-preview-slot" id="wsPreviewSlot"></div>
   </div>
 </section>

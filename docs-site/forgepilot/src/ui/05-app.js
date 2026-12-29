@@ -476,7 +476,8 @@ const activeAgent = () =>
   state.agents[0];
 const providerOf = (choice) =>
   choice && choice !== "auto" ? choice : state.provider;
-const modelInfo = (id) => state.models.find((model) => model.id === id);
+const modelInfo = (id) =>
+  state.models.find((model) => model.id === id || model.id === `local/${id}`);
 /** The model a request will use, or null when no local model is chosen. */
 const modelFor = (provider, model) =>
   resolveModel({

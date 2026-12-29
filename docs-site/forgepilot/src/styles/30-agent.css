@@ -1,0 +1,307 @@
+/* ===== Approval sheet ===== */
+.approval {
+  position: fixed;
+  inset: auto 0 0;
+  width: 100%;
+  max-width: none;
+  max-height: calc(100dvh - var(--safe-t) - 12px - var(--kb));
+  margin: 0;
+  margin-bottom: var(--kb);
+  padding: 16px 16px calc(16px + var(--safe-b));
+  border: 1px solid var(--line);
+  border-radius: 26px 26px 0 0;
+  background: var(--panel-solid);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.approval[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: rise 0.22s cubic-bezier(0.32, 0.72, 0.35, 1);
+}
+.approval::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+.approval p {
+  margin: 0;
+}
+.approval h3 {
+  margin: 0 0 4px;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.35;
+  letter-spacing: 0;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+.approval-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.approval-head > div {
+  min-width: 0;
+}
+.approval-head .ghost {
+  flex: none;
+}
+.approval-stat {
+  align-self: flex-start;
+}
+.approval-warning,
+.changes-note {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--amber);
+  border-radius: 12px;
+  background: rgba(251, 191, 36, 0.12);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.approval-body {
+  flex: 0 1 auto;
+  min-height: 72px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.approval-body:empty {
+  display: none;
+}
+.approval-body .diff {
+  max-height: none;
+}
+.approval-code {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.approval-names {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 0;
+}
+.approval-names dt {
+  color: var(--muted);
+}
+.approval-names dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.approval-why {
+  flex: none;
+  min-height: 44px;
+}
+.approval-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.approval-buttons :nth-child(2) {
+  grid-area: 1 / 1 / 2 / 3;
+}
+.approval button,
+.changes-card button,
+.changes-view button {
+  min-height: 44px;
+}
+.approval button:focus-visible,
+.changes-card :is(button, summary, .diff):focus-visible,
+.changes-view :is(button, summary, .diff):focus-visible {
+  outline: 3px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+/* ===== Changes ===== */
+.changes-card,
+.changes-card.card {
+  flex: none;
+  min-height: 0;
+  overflow: visible;
+}
+.changes-body {
+  padding: 14px;
+}
+.changes-body > *,
+.changes-file,
+.changes-view > * {
+  min-width: 0;
+}
+.changes-body p {
+  margin: 0;
+}
+#changesStatus:empty,
+#diffBox:empty {
+  display: none;
+}
+#changesStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+#changesStatus p {
+  flex: 1 1 100%;
+}
+.changes-file {
+  display: grid;
+  gap: 8px;
+}
+.changes-file > div:not(.changes-name, .diff, .hidden) {
+  display: grid;
+  gap: 8px;
+}
+.changes-name,
+.changes-file summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.changes-name strong,
+.changes-file summary strong,
+.restore-point strong {
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.changes-file summary,
+#restorePoints summary {
+  min-height: 44px;
+  cursor: pointer;
+}
+#restorePoints summary {
+  display: flex;
+  align-items: center;
+  font-weight: 700;
+  font-size: 14px;
+}
+#restorePoints summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin: 0 11px 0 4px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+#restorePoints[open] summary::before {
+  transform: rotate(45deg);
+}
+.changes-diff {
+  padding: 0;
+  max-height: min(60dvh, 560px);
+}
+.changes-row {
+  padding: 1px 10px 1px 22px;
+  text-indent: -12px;
+  min-height: 1.5em;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.changes-row.muted {
+  color: #9aa6c4;
+  text-indent: 0;
+  font-family: var(--sans);
+}
+.changes-row.add {
+  background: rgba(74, 222, 128, 0.14);
+}
+.changes-row.del {
+  background: rgba(255, 95, 122, 0.16);
+}
+.changes-row.rejected {
+  opacity: 0.45;
+}
+.changes-row.rejected:is(.add, .del) {
+  background: none;
+}
+.changes-hunk {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 10px;
+  background: #11162a;
+  font-family: var(--sans);
+}
+.changes-hunk .muted {
+  flex: 1;
+  color: #9aa6c4;
+}
+.changes-pick {
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 12px;
+  background: transparent;
+  color: #d9e2ff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.changes-pick[aria-pressed="true"] {
+  border-color: transparent;
+  background: #d9e2ff;
+  color: #11162a;
+}
+.changes-fold {
+  display: block;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.05);
+  color: #9aa6c4;
+  font-family: var(--sans);
+  font-size: 13px;
+}
+.changes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.changes-actions button {
+  flex: 1 1 auto;
+}
+.changes-card button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.restore-point {
+  display: grid;
+  gap: 8px;
+}
+.changes-view {
+  max-height: 62dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.changes-view > button {
+  justify-self: start;
+}
+
+@media (min-width: 760px) {
+  .approval {
+    inset: 0;
+    width: min(760px, calc(100% - 40px));
+    max-height: 86dvh;
+    height: fit-content;
+    margin: auto;
+    padding: 20px;
+    border-radius: 26px;
+  }
+  .approval-buttons {
+    display: flex;
+    justify-content: flex-end;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .approval[open] {
+    animation: none;
+  }
+}

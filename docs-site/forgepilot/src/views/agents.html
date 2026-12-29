@@ -1,27 +1,48 @@
-<!-- AGENTS VIEW (Continue Hub custom agents parity) -->
 <section class="view hidden" id="agentsView">
   <div class="card tall">
-    <header><span>🧩 Custom agents</span><span id="agentsState"></span></header>
+    <header><span>Agents</span><span id="agentsState"></span></header>
     <div class="scroll stack">
-      <p class="muted">Custom agents bundle a name, system prompt and preferred model — like agents on the Continue hub. Tap Use to make one active.</p>
+      <p class="muted">An agent has its own instructions and, if you like, its own model.</p>
       <div class="cards" id="agentsList"></div>
+      <div class="cardlet stack" id="agentForm">
+        <strong id="agentFormTitle">New agent</strong>
+        <label>Name <input id="agentName" autocomplete="off" maxlength="100" /></label>
+        <label>Instructions
+          <textarea id="agentPrompt" rows="4" placeholder="You are an expert in… Answer with…"></textarea>
+        </label>
+        <label>Model <select id="agentModel"></select></label>
+        <p class="panel-status" id="agentStatus" role="status"></p>
+        <div class="row">
+          <button type="button" class="primary" id="createAgent">Create agent</button>
+          <button type="button" class="ghost hidden" id="cancelAgent">Cancel</button>
+        </div>
+      </div>
     </div>
   </div>
   <div class="card">
-    <header>Agent creator</header>
+    <header><span>Saved prompts</span><span id="promptsState"></span></header>
     <div class="scroll stack">
-      <label>Name <input id="agentName" placeholder="e.g. iOS Swift Mentor" /></label>
-      <label>System prompt
-        <textarea id="agentPrompt" rows="4" placeholder="You are an expert Swift/SwiftUI mentor. Give concise, correct answers with code samples…"></textarea>
-      </label>
-      <label>Model <select id="agentModel"></select></label>
-      <button class="primary" id="createAgent">✨ Create agent</button>
-      <hr style="border:0;border-top:1px solid var(--line);width:100%" />
-      <p class="muted">🧾 Continue config — import/export a <code>config.json</code>-style file with models, rules, docs and agents.</p>
-      <div class="row">
-        <button class="secondary" id="exportConfig">Export config</button>
-        <button class="secondary" id="importConfig">Import config</button>
-        <input id="importConfigFile" type="file" accept="application/json" hidden />
+      <p class="muted">Type / and the name in the message box to use one.</p>
+      <div class="cards" id="promptsList"></div>
+      <div class="cardlet stack" id="promptForm">
+        <strong id="promptFormTitle">New prompt</strong>
+        <label>Name <input id="promptName" autocomplete="off" autocapitalize="off" maxlength="60" /></label>
+        <label>Description <input id="promptDescription" autocomplete="off" /></label>
+        <label>Text <textarea id="promptText" rows="4"></textarea></label>
+        <p class="panel-status" id="promptStatus" role="status"></p>
+        <div class="row">
+          <button type="button" class="primary" id="savePrompt">Save prompt</button>
+          <button type="button" class="ghost hidden" id="cancelPrompt">Cancel</button>
+        </div>
+      </div>
+      <div class="cardlet stack">
+        <strong>Continue config file</strong>
+        <p class="muted">Take your models, rules, pages and prompts to Continue in your editor, or bring them here. Keys are never included.</p>
+        <div class="row">
+          <button type="button" class="secondary" id="exportConfig">Export config</button>
+          <button type="button" class="secondary" id="importConfig">Import config</button>
+          <input id="importConfigFile" type="file" accept=".yaml,.yml,.json,application/json,application/yaml,text/yaml" aria-label="Config file" hidden />
+        </div>
       </div>
     </div>
   </div>

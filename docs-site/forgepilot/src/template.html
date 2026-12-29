@@ -19,6 +19,7 @@
       name="description"
       content="ForgePilot Local: a single-file, iOS-first AI coding workbench with the full Continue.dev feature set — Chat, Edit, Agent, Autocomplete, Docs, custom agents, rules, context providers, streaming, tool calling and more. Runs against Ollama locally or OpenRouter cloud."
     />
+    <link rel="manifest" href="manifest.webmanifest" />
     <title>ForgePilot Local — Continue.dev AI Workbench</title>
     <style>
 /*__STYLES__*/
@@ -31,19 +32,17 @@
       <!-- ============ WORKSPACE (main column) ============ -->
       <main class="panel workspace" id="workspacePanel">
         <div class="topbar">
-          <div>
-            <h2 id="viewTitle">Chat Workbench</h2>
-            <div class="tabs">
-              <span class="pill" id="miniProvider">Ollama/local</span>
-              <span class="pill" id="miniModel">auto</span>
-              <span class="pill" id="miniMode">Chat</span>
-              <span class="pill">Continue parity</span>
-            </div>
+          <h2 id="viewTitle">Chat</h2>
+          <div class="tabs">
+            <button type="button" class="pill" id="miniModel"><span>Model</span></button>
+            <button type="button" class="pill" id="miniProvider"><span>Local</span></button>
+            <button type="button" class="pill" id="miniMode"><span>Chat</span></button>
           </div>
           <div class="toolbar">
-            <button class="secondary" id="toggleAssistant">Show assistant</button>
-            <button class="secondary" id="newFile">New file</button>
-            <button class="primary" id="plusBtn">＋ Actions</button>
+            <button type="button" class="secondary danger hidden" id="topStop" aria-label="Stop" data-icon="stop"><span class="wide-only">Stop</span></button>
+            <button type="button" class="secondary" id="paletteBtn" aria-label="Search everything" title="Search everything (Ctrl or Cmd+K)" data-icon="search"></button>
+            <button type="button" class="secondary" id="newChatBtn" aria-label="New chat" title="New chat" data-icon="plus"><span class="wide-only">New chat</span></button>
+            <button type="button" class="primary" id="toggleAssistant" aria-label="Show or hide the assistant" title="Assistant (Ctrl or Cmd+J)">✨</button>
           </div>
         </div>
 
@@ -65,7 +64,7 @@
 
         <div class="status">
           <span class="dot" id="statusDot"></span>
-          <span id="statusText">Memory-key by default. Connect OpenRouter or a local runtime when ready.</span>
+          <span id="statusText" role="status" aria-live="polite">Ready</span>
         </div>
       </main>
 

@@ -1,19 +1,30 @@
-<!-- ARENA VIEW -->
 <section class="view hidden" id="arenaView">
   <div class="card wide tall">
-    <header><span>Multi-model Arena</span><span id="arenaState">idle</span></header>
+    <header><span>Arena</span><span id="arenaState" role="status"></span></header>
     <div class="scroll stack">
-      <textarea id="arenaPrompt" rows="4" placeholder="Same prompt sent to the selected models — compare latency, quality and cost…"></textarea>
-      <div class="row">
-        <select id="arenaA" aria-label="Model A"></select>
-        <select id="arenaB" aria-label="Model B"></select>
-        <select id="arenaC" aria-label="Model C"></select>
+      <p class="muted">Send one prompt to several models and compare the answers.</p>
+      <textarea id="arenaPrompt" rows="4" placeholder="What should they answer?" aria-label="Prompt for all models"></textarea>
+      <div class="arena-picks">
+        <label>Model 1 <select id="arenaA"></select></label>
+        <label>Model 2 <select id="arenaB"></select></label>
+        <label>Model 3 <select id="arenaC"></select></label>
+        <label>Model 4 <select id="arenaD"></select></label>
       </div>
       <div class="row">
-        <button class="primary" id="runArena">🏁 RUN ARENA</button>
-        <button class="secondary" id="judgeArena">🏆 Ask judge model</button>
+        <label class="panel-check"><input id="arenaFile" type="checkbox" /> <span id="arenaFileLabel">Include the open file</span></label>
+        <label class="panel-check"><input id="arenaBlind" type="checkbox" /> <span>Hide the names until I vote</span></label>
       </div>
+      <div class="row">
+        <button type="button" class="primary" id="runArena">Run</button>
+        <button type="button" class="secondary hidden" id="stopArena">Stop</button>
+        <button type="button" class="secondary" id="judgeArena">Ask the judge</button>
+      </div>
+      <div id="arenaVerdict"></div>
       <div class="arena-grid" id="arenaResults"></div>
+      <div class="cardlet stack" id="arenaScoreCard">
+        <strong>Score</strong>
+        <div class="stack" id="arenaScores"></div>
+      </div>
     </div>
   </div>
 </section>

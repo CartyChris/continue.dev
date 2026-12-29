@@ -1,14 +1,29 @@
-<!-- HISTORY VIEW -->
 <section class="view hidden" id="historyView">
   <div class="card tall">
-    <header><span>Performance / cost history</span><span id="historyState"></span></header>
-    <div class="scroll cards" id="historyList"></div>
+    <header><span>Cost and requests</span><span id="historyState"></span></header>
+    <div class="scroll stack">
+      <div class="panel-totals">
+        <div class="metric"><b id="costToday"></b><span>today</span></div>
+        <div class="metric"><b id="costWeek"></b><span>last 7 days</span></div>
+        <div class="metric"><b id="costTotal"></b><span>in total</span></div>
+      </div>
+      <div class="bars" id="costBars"></div>
+      <div class="row">
+        <button type="button" class="ghost danger" id="clearHistory">Clear</button>
+      </div>
+      <div class="cards" id="historyList"></div>
+    </div>
   </div>
   <div class="card">
-    <header>Research / reasoning blocks</header>
+    <header><span>Research</span><span id="researchState" role="status"></span></header>
     <div class="scroll stack">
-      <textarea id="researchPrompt" rows="4" placeholder="Research topic or implementation uncertainty — get a visible reasoning block…"></textarea>
-      <button class="primary" id="makeResearch">🧠 Create reasoning block</button>
+      <textarea id="researchPrompt" rows="4" placeholder="What do you want to find out?" aria-label="Research topic"></textarea>
+      <div class="row">
+        <button type="button" class="primary" id="makeResearch">Research this</button>
+        <button type="button" class="secondary hidden" id="stopResearch">Stop</button>
+      </div>
+      <p class="muted">The model answers from what it knows. It does not browse the web.</p>
+      <div id="researchLive"></div>
       <div class="cards" id="researchCards"></div>
     </div>
   </div>

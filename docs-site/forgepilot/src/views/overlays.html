@@ -1,34 +1,24 @@
-<button class="primary assistant-fab" id="assistantFab" aria-label="Open assistant">✨</button>
-<button class="primary plus-fab" id="mobilePlus" aria-label="Actions">＋</button>
-
-<nav class="mobile-dock" aria-label="Mobile navigation">
-  <button class="active" data-view="chat"><b>💬</b>Chat</button>
-  <button data-view="models"><b>🔥</b>Models</button>
-  <button data-view="workspace"><b>💻</b>Code</button>
-  <button data-view="arena"><b>🥊</b>Arena</button>
-  <button data-view="docs"><b>📚</b>Docs</button>
-  <button data-view="settings"><b>⚙️</b>More</button>
+<nav class="mobile-dock" aria-label="Views">
+  <button type="button" data-view="chat"><b aria-hidden="true">💬</b>Chat</button>
+  <button type="button" data-view="workspace"><b aria-hidden="true">💻</b>Code</button>
+  <button type="button" data-view="models"><b aria-hidden="true">🔥</b>Models</button>
+  <button type="button" data-view="agents"><b aria-hidden="true">🧩</b>Agents</button>
+  <button type="button" id="dockMore" aria-haspopup="dialog"><b aria-hidden="true">☰</b>More</button>
 </nav>
 
 <div class="toast" id="toast" role="status"></div>
 
-<div class="modal" id="welcome">
-  <div class="modal-inner">
-    <h2>ForgePilot Local · Continue.dev Workbench</h2>
-    <p class="muted" style="font-size:14px;line-height:1.6">
-      A single-file, iPhone-first AI workbench with the real Continue.dev feature set:
-      <b>Chat / Plan / Edit / Agent modes</b>, <b>streaming</b>, <b>tool calling</b>,
-      <b>autocomplete</b>, <b>@Docs</b>, <b>custom agents</b>, <b>rules</b>, <b>model arena</b>,
-      <b>voice input</b>, <b>haptics</b>, <b>live HTML preview</b> and <b>PWA install</b> —
-      powered by Ollama locally or OpenRouter cloud.
-    </p>
-    <p class="muted">Tip: swipe left/right on the workspace to switch views. Add to Home Screen for a full-screen app feel.</p>
-    <button class="primary" id="startBtn">🚀 Launch workbench</button>
-  </div>
-</div>
-
-<div class="sheet hidden" id="actionSheet">
-  <div class="sheet-inner" id="actionSheetInner">
-    <div class="sheet-grab"></div>
-  </div>
-</div>
+<dialog class="welcome" id="welcome" aria-labelledby="welcomeTitle">
+  <div class="logo"></div>
+  <h2 id="welcomeTitle">Welcome to ForgePilot</h2>
+  <p class="muted">Write, run and change code with an AI model. Which one do you want to use?</p>
+  <button type="button" class="welcome-choice" id="welcomeLocal">
+    <b>🏠 Use a local model</b>
+    <small>Runs on your computer with Ollama or LM Studio</small>
+  </button>
+  <button type="button" class="welcome-choice" id="welcomeCloud">
+    <b>☁️ Use OpenRouter</b>
+    <small>Cloud models, with your own key</small>
+  </button>
+  <button type="button" class="ghost" id="startBtn">Look around first</button>
+</dialog>

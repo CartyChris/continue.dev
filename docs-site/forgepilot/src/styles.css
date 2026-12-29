@@ -16,7 +16,9 @@
   --red: #ff5f7a;
   --shadow: 0 24px 90px rgba(0, 0, 0, 0.5);
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, Inter, ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --sans:
+    -apple-system, BlinkMacSystemFont, Inter, ui-sans-serif, system-ui,
+    "Segoe UI", sans-serif;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
   --kb: 0px;
@@ -47,16 +49,28 @@ body {
   font-family: var(--sans);
   color: var(--text);
   background:
-    radial-gradient(circle at 15% -5%, rgba(124, 92, 255, 0.4), transparent 34%),
+    radial-gradient(
+      circle at 15% -5%,
+      rgba(124, 92, 255, 0.4),
+      transparent 34%
+    ),
     radial-gradient(circle at 92% 4%, rgba(34, 211, 238, 0.3), transparent 36%),
-    radial-gradient(circle at 55% 108%, rgba(251, 113, 133, 0.16), transparent 40%),
+    radial-gradient(
+      circle at 55% 108%,
+      rgba(251, 113, 133, 0.16),
+      transparent 40%
+    ),
     linear-gradient(160deg, #05060f, #0d1226 52%, #081019);
   background-attachment: fixed;
   overflow: hidden;
 }
 body[data-theme="light"] {
   background:
-    radial-gradient(circle at 15% -5%, rgba(124, 92, 255, 0.25), transparent 34%),
+    radial-gradient(
+      circle at 15% -5%,
+      rgba(124, 92, 255, 0.25),
+      transparent 34%
+    ),
     radial-gradient(circle at 92% 4%, rgba(34, 211, 238, 0.2), transparent 36%),
     linear-gradient(160deg, #f2f4fb, #e6eaf6);
   background-attachment: fixed;
@@ -124,13 +138,21 @@ select option {
   min-height: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.025));
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.07),
+    rgba(255, 255, 255, 0.025)
+  );
   box-shadow: var(--shadow);
   backdrop-filter: blur(22px) saturate(1.5);
   -webkit-backdrop-filter: blur(22px) saturate(1.5);
 }
 body[data-theme="light"] .panel {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.6));
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.85),
+    rgba(255, 255, 255, 0.6)
+  );
 }
 
 /* ===== Sidebar (desktop) ===== */
@@ -150,7 +172,13 @@ body[data-theme="light"] .panel {
   width: 46px;
   height: 46px;
   border-radius: 16px;
-  background: conic-gradient(from 160deg, var(--brand), var(--cyan), #59f0a2, var(--brand));
+  background: conic-gradient(
+    from 160deg,
+    var(--brand),
+    var(--cyan),
+    #59f0a2,
+    var(--brand)
+  );
   box-shadow: 0 0 42px rgba(34, 211, 238, 0.3);
   flex: 0 0 auto;
 }
@@ -209,7 +237,11 @@ h3 {
 .chip.active,
 .model-card.selected {
   border-color: rgba(124, 92, 255, 0.8);
-  background: linear-gradient(135deg, rgba(124, 92, 255, 0.38), rgba(34, 211, 238, 0.15));
+  background: linear-gradient(
+    135deg,
+    rgba(124, 92, 255, 0.38),
+    rgba(34, 211, 238, 0.15)
+  );
 }
 .metric-grid {
   grid-template-columns: 1fr 1fr;
@@ -389,12 +421,25 @@ body[data-theme="light"] .card {
   position: relative;
   z-index: 2;
 }
-.tok-k { color: #c792ea; }
-.tok-s { color: #a5e07f; }
-.tok-c { color: #5c6773; font-style: italic; }
-.tok-n { color: #f78c6c; }
-.tok-t { color: #7fdbca; }
-.tok-a { color: #82aaff; }
+.tok-k {
+  color: #c792ea;
+}
+.tok-s {
+  color: #a5e07f;
+}
+.tok-c {
+  color: #5c6773;
+  font-style: italic;
+}
+.tok-n {
+  color: #f78c6c;
+}
+.tok-t {
+  color: #7fdbca;
+}
+.tok-a {
+  color: #82aaff;
+}
 
 .diff {
   font-family: var(--mono);
@@ -408,8 +453,12 @@ body[data-theme="light"] .card {
   overflow: auto;
   font-size: 12.5px;
 }
-.add { color: #86efac; }
-.del { color: #fda4af; }
+.add {
+  color: #86efac;
+}
+.del {
+  color: #fda4af;
+}
 .file.active {
   border-color: rgba(34, 211, 238, 0.65);
   background: rgba(34, 211, 238, 0.1);
@@ -501,7 +550,9 @@ body[data-theme="light"] .cap {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
-  transition: transform 0.24s cubic-bezier(0.32, 0.72, 0.35, 1), opacity 0.24s;
+  transition:
+    transform 0.24s cubic-bezier(0.32, 0.72, 0.35, 1),
+    opacity 0.24s;
 }
 .assistant-head {
   display: flex;
@@ -510,7 +561,11 @@ body[data-theme="light"] .cap {
   align-items: flex-start;
   padding: 16px;
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(135deg, rgba(124, 92, 255, 0.16), rgba(34, 211, 238, 0.14));
+  background: linear-gradient(
+    135deg,
+    rgba(124, 92, 255, 0.16),
+    rgba(34, 211, 238, 0.14)
+  );
   flex: 0 0 auto;
   touch-action: none;
 }
@@ -534,7 +589,11 @@ body[data-theme="light"] .cap {
 }
 .msg.user {
   margin-left: 30px;
-  background: linear-gradient(135deg, rgba(124, 92, 255, 0.5), rgba(124, 92, 255, 0.3));
+  background: linear-gradient(
+    135deg,
+    rgba(124, 92, 255, 0.5),
+    rgba(124, 92, 255, 0.3)
+  );
   border-bottom-right-radius: 6px;
 }
 .msg.ai {
@@ -594,11 +653,21 @@ body[data-theme="light"] .cap {
   background: var(--muted);
   animation: blink 1.2s infinite;
 }
-.thinking i:nth-child(2) { animation-delay: 0.2s; }
-.thinking i:nth-child(3) { animation-delay: 0.4s; }
+.thinking i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.thinking i:nth-child(3) {
+  animation-delay: 0.4s;
+}
 @keyframes blink {
-  0%, 80%, 100% { opacity: 0.25; }
-  40% { opacity: 1; }
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
 }
 .composer {
   display: grid;
@@ -762,8 +831,14 @@ body[data-theme="light"] .composer {
   animation: rise 0.26s cubic-bezier(0.32, 0.72, 0.35, 1);
 }
 @keyframes rise {
-  from { transform: translateY(40px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
+  from {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
 }
 .sheet-grab {
   width: 44px;
@@ -1015,7 +1090,11 @@ kbd {
     font-weight: 400;
   }
   .mobile-dock button.active {
-    background: linear-gradient(135deg, rgba(124, 92, 255, 0.4), rgba(34, 211, 238, 0.18));
+    background: linear-gradient(
+      135deg,
+      rgba(124, 92, 255, 0.4),
+      rgba(34, 211, 238, 0.18)
+    );
     border-color: rgba(124, 92, 255, 0.6);
     color: var(--text);
   }

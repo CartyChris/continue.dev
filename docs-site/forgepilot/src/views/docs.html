@@ -1,25 +1,34 @@
-<!-- DOCS VIEW (Continue @Docs parity) -->
 <section class="view hidden" id="docsView">
   <div class="card tall">
-    <header><span>📚 Docs indexes (@Docs)</span><span id="docsState">0 indexed</span></header>
+    <header><span>Reference pages</span><span id="docsState"></span></header>
     <div class="scroll stack">
+      <p class="muted">Add a page and its text can be used in your chats.</p>
       <div class="row">
-        <input id="docsUrl" placeholder="Docs URL, e.g. https://react.dev/reference" inputmode="url" />
-        <button class="primary" id="addDoc">Index</button>
+        <input id="docsUrl" class="panel-grow" type="url" placeholder="https://…" aria-label="Web address" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <button type="button" class="primary" id="addDoc">Add page</button>
+        <button type="button" class="secondary" id="openPaste" aria-expanded="false">Paste text</button>
       </div>
-      <p class="muted">Indexed pages become @Docs context in chat. On CORS-friendly sites the live page text is fetched; otherwise the index entry is kept as a reference for the model.</p>
+      <p class="panel-status" id="docsStatus" role="status"></p>
+      <div class="cardlet stack hidden" id="pasteCard">
+        <label>Title <input id="pasteTitle" autocomplete="off" /></label>
+        <label>Text <textarea id="pasteText" rows="6"></textarea></label>
+        <div class="row">
+          <button type="button" class="primary" id="savePaste">Save text</button>
+          <button type="button" class="ghost" id="cancelPaste">Cancel</button>
+        </div>
+      </div>
       <div class="cards" id="docsList"></div>
     </div>
   </div>
   <div class="card">
-    <header>📜 Rules (Continue rules parity)</header>
+    <header><span>Rules</span><span id="rulesState"></span></header>
     <div class="scroll stack">
-      <p class="muted">Rules are injected into every system prompt — like <code>.continue/rules</code>.</p>
-      <div class="cards" id="rulesList"></div>
+      <p class="muted">Rules that are on are sent with every request.</p>
       <div class="row">
-        <input id="newRule" placeholder="e.g. Always write TypeScript, prefer named exports" />
-        <button class="secondary" id="addRule">＋ Add</button>
+        <input id="newRule" class="panel-grow" placeholder="For example: use TypeScript" aria-label="New rule" />
+        <button type="button" class="secondary" id="addRule">Add rule</button>
       </div>
+      <div class="cards" id="rulesList"></div>
     </div>
   </div>
 </section>

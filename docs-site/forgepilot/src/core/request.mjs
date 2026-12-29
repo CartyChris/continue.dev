@@ -44,9 +44,9 @@ export function resolveModel({ provider, model, localModel }) {
   const isLocal = id.startsWith("local/");
   if (provider === "openrouter") return id && !isLocal ? id : "openrouter/auto";
   if (provider !== "ollama") return null;
-  if (localModel) return localModel;
-  if (isLocal && id !== "local/ollama") return id.slice(6) || null;
-  return null;
+  // A local model asked for by name (a fallback, say) beats the usual one.
+  if (isLocal && id !== "local/ollama" && id.length > 6) return id.slice(6);
+  return localModel || null;
 }
 
 function requestNumber_(value) {
