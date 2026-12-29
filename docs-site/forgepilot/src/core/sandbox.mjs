@@ -6,9 +6,9 @@
 // are checked in readSandboxMessage() and shown as plain text.
 import { normalizePath } from "./workspace.mjs";
 
-// No allow-same-origin, allow-popups, allow-top-navigation or allow-modals.
-export const PREVIEW_SANDBOX =
-  "allow-scripts allow-forms allow-pointer-lock allow-downloads";
+// No allow-same-origin, allow-popups, allow-top-navigation or allow-modals. No
+// allow-downloads either: a download link is a request the policy can't stop.
+export const PREVIEW_SANDBOX = "allow-scripts allow-forms allow-pointer-lock";
 export const RUNNER_SANDBOX = "allow-scripts";
 
 const sandboxTextTypes = {
@@ -226,6 +226,13 @@ function sandboxPreviewBoot(token) {
       // the browser keeps its own
     }
   }
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
+    try {
+      Object.defineProperty(window, name, { value: undefined });
+    } catch {
+      // not there
+    }
+  }
   window.addEventListener("load", () => send("ready", "info", ["loaded"]));
 }
 
@@ -257,14 +264,19 @@ export function buildPreview(files, entry, { token, allowNetwork = false }) {
     const path = resolveLocal(files, from, ref);
     return path ? sandboxDataUrl(path, files[path]) : null;
   };
-  const styleText = (path, depth = 0) =>
+  // Each style file goes in once per page. Otherwise a file that imports itself
+  // twice would double with every level.
+  const styled = new Set();
+  const styleText = (path) =>
     files[path]
       .replace(
         /@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?([^;]*);/gi,
         (whole, ref, media) => {
           const target = resolveLocal(files, path, ref);
-          if (!target || depth > 5) return whole;
-          const inner = styleText(target, depth + 1);
+          if (!target) return whole;
+          if (styled.has(target)) return "";
+          styled.add(target);
+          const inner = styleText(target);
           return media.trim() ? `@media ${media.trim()} {${inner}}` : inner;
         },
       )
@@ -286,6 +298,7 @@ export function buildPreview(files, entry, { token, allowNetwork = false }) {
       note(href);
       return tag;
     }
+    styled.add(path);
     const media = sandboxAttribute(tag, "media");
     const attr = media ? ` media="${media.replace(/"/g, "&quot;")}"` : "";
     return `<style${attr}>${sandboxInlineStyle(styleText(path))}</style>`;
@@ -351,6 +364,7 @@ export function buildPreview(files, entry, { token, allowNetwork = false }) {
   const html =
     `<!doctype html><meta charset="utf-8">` +
     `<meta http-equiv="Content-Security-Policy" content="${previewPolicy(allowNetwork)}">` +
+    `<meta http-equiv="x-dns-prefetch-control" content="off">` +
     `<script>(${sandboxInlineScript(sandboxPreviewBoot.toString())})(${sandboxJson(token)})</${"script"}>` +
     map +
     body;
@@ -362,6 +376,14 @@ export function buildPreview(files, entry, { token, allowNetwork = false }) {
  * Everything in it stays untrusted text.
  */
 export function readSandboxMessage(event, frameWindow, token) {
+  // A structured clone can hold {toString: 1}, on which String() throws.
+  const text = (value, limit) =>
+    (typeof value === "string"
+      ? value
+      : typeof value === "object" && value !== null
+        ? "[object]"
+        : String(value ?? "")
+    ).slice(0, limit);
   const data = event && event.data;
   if (!frameWindow || event.source !== frameWindow) return null;
   if (!data || typeof data !== "object" || data.forgepilot !== token)
@@ -370,7 +392,6 @@ export function readSandboxMessage(event, frameWindow, token) {
   if (data.type === "result") {
     const list = (value, limit) =>
       Array.isArray(value) ? value.slice(0, limit) : [];
-    const text = (value, limit) => String(value ?? "").slice(0, limit);
     return {
       type: "result",
       ok: data.ok === true,
@@ -393,7 +414,7 @@ export function readSandboxMessage(event, frameWindow, token) {
   return {
     type: data.type,
     level: levels.includes(data.level) ? data.level : "log",
-    text: String(data.text ?? "").slice(0, 4000),
+    text: text(data.text, 4000),
   };
 }
 
@@ -684,7 +705,7 @@ function sandboxRunnerBoot(token, plan, workerSource, timeoutMs) {
     clearTimeout(timer);
     worker.terminate();
     window.parent.postMessage(
-      { forgepilot: token, type: "result", ...result },
+      { ...result, forgepilot: token, type: "result" },
       "*",
     );
   };

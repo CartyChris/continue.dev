@@ -64,6 +64,67 @@ test("indents styles and ui, leaves blank lines empty, joins by name", (t) => {
   );
 });
 
+test("style parts follow styles.css in name order", (t) => {
+  const html = build(t, {
+    "styles/20-c.css": "c {\n\n}\n",
+    "styles/10-b.css": "b {\n}\n",
+    "styles/notes.txt": "not a style",
+  });
+  assert.equal(
+    html.split("<script>")[0],
+    "<style>\n      a {\n      }\n      b {\n      }\n      c {\n\n      }\n</style>\n",
+  );
+});
+
+test("an include becomes the view's lines at the marker's indent", (t) => {
+  const html = build(t, {
+    "template.html":
+      "<main>\n  <!--include views/a.html-->\n</main>\n" +
+      `<!--include views/b.html-->\n${TEMPLATE}`,
+    "views/a.html": "<!-- A: $& -->\n<p>\n\n  text\n</p>\n",
+    "views/b.html": "<b></b>\n",
+  });
+  assert.equal(
+    html.split("<style>")[0],
+    "<main>\n  <!-- A: $& -->\n  <p>\n\n    text\n  </p>\n</main>\n<b></b>\n",
+  );
+});
+
+test("missing, nested and unused views are errors naming the file", (t) => {
+  const template = `<!--include views/a.html-->\n${TEMPLATE}`;
+  fails(t, { "template.html": template }, /views\/a\.html/);
+  fails(
+    t,
+    {
+      "template.html": `${template}<!--include views/b.html-->\n`,
+      "views/a.html": "<p></p>\n  <!--include views/b.html-->\n",
+      "views/b.html": "<b></b>\n",
+    },
+    /views\/a\.html:2/,
+  );
+  // An include must have its line to itself, so this one is not used.
+  fails(
+    t,
+    {
+      "template.html": `<p><!--include views/b.html--></p>\n${TEMPLATE}`,
+      "views/b.html": "<b></b>\n",
+    },
+    /views\/b\.html/,
+  );
+});
+
+test("views may not hold scripts or styles", (t) => {
+  for (const bad of ["<SCRIPT>", "<style>"])
+    fails(
+      t,
+      {
+        "template.html": `<!--include views/a.html-->\n${TEMPLATE}`,
+        "views/a.html": `<p></p>\n${bad}\n`,
+      },
+      /views\/a\.html:2/,
+    );
+});
+
 test("core comes first, in dependency order, without module syntax", (t) => {
   const html = build(t, {
     "core/a.mjs":
@@ -133,7 +194,12 @@ for (const line of [
   });
 
 test("HTML that would end the inline script is rejected everywhere", (t) => {
-  for (const file of ["styles.css", "ui/10-a.js", "core/a.mjs"])
+  for (const file of [
+    "styles.css",
+    "styles/10-b.css",
+    "ui/10-a.js",
+    "core/a.mjs",
+  ])
     for (const bad of ["</SCRIPT", "<!--"])
       fails(t, { [file]: `/* */\n/* ${bad} */\n` }, new RegExp(`${file}:2`));
 });

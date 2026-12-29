@@ -1,0 +1,19 @@
+<!-- ARENA VIEW -->
+<section class="view hidden" id="arenaView">
+  <div class="card wide tall">
+    <header><span>Multi-model Arena</span><span id="arenaState">idle</span></header>
+    <div class="scroll stack">
+      <textarea id="arenaPrompt" rows="4" placeholder="Same prompt sent to the selected models — compare latency, quality and cost…"></textarea>
+      <div class="row">
+        <select id="arenaA" aria-label="Model A"></select>
+        <select id="arenaB" aria-label="Model B"></select>
+        <select id="arenaC" aria-label="Model C"></select>
+      </div>
+      <div class="row">
+        <button class="primary" id="runArena">🏁 RUN ARENA</button>
+        <button class="secondary" id="judgeArena">🏆 Ask judge model</button>
+      </div>
+      <div class="arena-grid" id="arenaResults"></div>
+    </div>
+  </div>
+</section>

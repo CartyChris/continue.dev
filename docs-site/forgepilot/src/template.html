@@ -4,7 +4,12 @@
     <meta charset="utf-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <!-- Previews run in srcdoc frames. frame-src 'none' keeps them from moving to a web address. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="frame-src 'none'; object-src 'none'; base-uri 'none'"
     />
     <meta name="theme-color" content="#080b16" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -21,36 +26,7 @@
   </head>
   <body>
     <div class="app" id="appRoot">
-      <!-- ============ SIDEBAR (desktop / tablet) ============ -->
-      <aside class="panel sidebar">
-        <div class="brand">
-          <div class="logo"></div>
-          <div>
-            <h1>ForgePilot Local</h1>
-            <p class="subtitle">Continue.dev · iOS-first</p>
-          </div>
-        </div>
-        <nav class="nav" aria-label="Sections">
-          <button class="active" data-view="chat">💬 <span>Chat</span></button>
-          <button data-view="models">🔥 <span>Models</span></button>
-          <button data-view="workspace">💻 <span>Workspace</span></button>
-          <button data-view="arena">🥊 <span>Arena</span></button>
-          <button data-view="docs">📚 <span>Docs</span></button>
-          <button data-view="agents">🧩 <span>Agents</span></button>
-          <button data-view="history">📊 <span>History</span></button>
-          <button data-view="settings">⚙️ <span>Settings</span></button>
-        </nav>
-        <div class="metric-grid">
-          <div class="metric"><b id="fileCount">0</b><span>files</span></div>
-          <div class="metric"><b id="modelCount">0</b><span>models</span></div>
-          <div class="metric"><b id="costMetric">$0</b><span>est. cost</span></div>
-          <div class="metric"><b id="modeMetric">Chat</b><span>mode</span></div>
-        </div>
-        <button class="action" id="exportBtn">⬇️ Export workspace</button>
-        <button class="action" id="importBtn">⬆️ Import JSON</button>
-        <button class="action side-extra" id="configBtn">🧾 Continue config</button>
-        <input id="importFile" type="file" accept="application/json" hidden />
-      </aside>
+      <!--include views/sidebar.html-->
 
       <!-- ============ WORKSPACE (main column) ============ -->
       <main class="panel workspace" id="workspacePanel">
@@ -71,246 +47,21 @@
           </div>
         </div>
 
-        <!-- CHAT VIEW -->
-        <section class="view" id="chatView">
-          <div class="card tall">
-            <header><span>Mode + provider</span><span id="readyState">ready</span></header>
-            <div class="scroll stack">
-              <div class="modebar" role="tablist" aria-label="Mode">
-                <button class="mode active" data-mode="chat">💬 Chat<br /><span class="muted">conversation</span></button>
-                <button class="mode" data-mode="plan">🗺️ Plan<br /><span class="muted">read-only</span></button>
-                <button class="mode" data-mode="edit">✏️ Edit<br /><span class="muted">inline diffs</span></button>
-                <button class="mode" data-mode="agent">🤖 Agent<br /><span class="muted">tool loop</span></button>
-              </div>
-              <div class="row">
-                <label class="chip active"><input type="radio" name="provider" value="ollama" checked /> 🏠 Ollama · Local</label>
-                <label class="chip"><input type="radio" name="provider" value="openrouter" /> ☁️ OpenRouter · Cloud</label>
-              </div>
-              <div class="cardlet">
-                <strong>🧭 Transparent AUTO router</strong>
-                <p class="muted" id="autoAnalysis">
-                  Type a task to score coding, reasoning, context and speed needs.
-                </p>
-                <div class="bars" id="autoBars"></div>
-              </div>
-              <textarea
-                id="mainPrompt"
-                rows="7"
-                placeholder="Ask anything — refactor this component, generate an HTML game, compare models, or let the Agent edit your files…"
-              ></textarea>
-              <button class="primary" id="sendMain">Send to selected mode</button>
-            </div>
-          </div>
-          <div class="card">
-            <header>📱 Phone-first quick actions</header>
-            <div class="scroll stack">
-              <button class="quick" data-quick="newchat">＋ New chat</button>
-              <button class="quick" data-quick="html">🌐 Generate HTML app</button>
-              <button class="quick" data-quick="agent">🤖 Open agent</button>
-              <button class="quick" data-quick="arena">🥊 Compare models</button>
-              <button class="quick" data-quick="import">📎 Import file</button>
-              <button class="quick" data-quick="preview">👁️ Preview HTML</button>
-              <button class="quick" data-quick="share">📤 Share chat</button>
-              <button class="quick" data-quick="rules">📜 Edit rules</button>
-            </div>
-          </div>
-        </section>
+        <!--include views/chat.html-->
 
-        <!-- MODELS VIEW -->
-        <section class="view hidden" id="modelsView">
-          <div class="card wide tall">
-            <header><span>Dynamic model catalog</span><span id="catalogState">not connected</span></header>
-            <div class="scroll stack" id="modelsScroll">
-              <div class="settings-grid">
-                <label>OpenRouter API key
-                  <input id="openRouterKey" type="password" placeholder="sk-or-v1-… memory-only unless remembered" autocomplete="off" />
-                </label>
-                <label>Local provider endpoint (OpenAI-compatible)
-                  <input id="ollamaUrl" placeholder="http://127.0.0.1:11434/v1/chat/completions" inputmode="url" />
-                </label>
-                <label><input id="rememberKey" type="checkbox" /> 🔒 Remember key on this device <span class="muted">(less secure)</span></label>
-                <button class="primary" id="connectOpenRouter">Connect + load catalog</button>
-                <button class="secondary" id="detectLocal">🔎 Detect local models (Ollama / LM Studio)</button>
-                <button class="secondary" id="clearKey">Forget API key</button>
-              </div>
-              <div class="filterbar" id="modelFilters"></div>
-              <input id="modelSearch" placeholder="Search catalog: kimi, deepseek, qwen, claude, free, vision…" />
-              <p class="muted">💡 Pull down to refresh the catalog. Tap a card to make it your primary model.</p>
-              <div class="model-grid" id="modelGrid"></div>
-            </div>
-          </div>
-        </section>
+        <!--include views/models.html-->
 
-        <!-- WORKSPACE VIEW -->
-        <section class="view hidden" id="workspaceView">
-          <div class="card tall">
-            <header>
-              <span id="activePath">src/app.js</span>
-              <span class="row">
-                <button class="ghost" id="aiEditBtn" title="AI edit (Continue inline edit)">✨ AI Edit</button>
-                <button class="ghost" id="previewBtn" title="Live HTML preview">👁️</button>
-                <button class="ghost" id="syntaxBtn" title="Toggle syntax highlighting">🎨</button>
-              </span>
-            </header>
-            <div class="editor-wrap">
-              <pre class="editor-hl hidden" id="editorHl" aria-hidden="true"></pre>
-              <textarea id="editor" class="editor" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
-              <div class="autocomplete hidden" id="autocompleteBox"></div>
-            </div>
-          </div>
-          <div class="card">
-            <header>Project awareness</header>
-            <div class="scroll stack">
-              <div class="filetree" id="fileTree"></div>
-              <button class="secondary" id="newFile2">＋ New file</button>
-              <div class="cardlet"><strong>Context pack</strong><p class="muted" id="contextPack"></p></div>
-              <div class="cardlet">
-                <strong>Edit diff</strong>
-                <div class="diff" id="diffBox">Tap ✨ AI Edit to get a real LLM-powered rewrite of the current file, then review here.</div>
-                <div class="row" style="margin-top:8px">
-                  <button class="primary" id="acceptDiff">✓ Accept</button>
-                  <button class="secondary" id="rejectDiff">✕ Reject</button>
-                  <button class="ghost" id="undoDiff">↶ Undo</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
+        <!--include views/workspace.html-->
 
-        <!-- ARENA VIEW -->
-        <section class="view hidden" id="arenaView">
-          <div class="card wide tall">
-            <header><span>Multi-model Arena</span><span id="arenaState">idle</span></header>
-            <div class="scroll stack">
-              <textarea id="arenaPrompt" rows="4" placeholder="Same prompt sent to the selected models — compare latency, quality and cost…"></textarea>
-              <div class="row">
-                <select id="arenaA" aria-label="Model A"></select>
-                <select id="arenaB" aria-label="Model B"></select>
-                <select id="arenaC" aria-label="Model C"></select>
-              </div>
-              <div class="row">
-                <button class="primary" id="runArena">🏁 RUN ARENA</button>
-                <button class="secondary" id="judgeArena">🏆 Ask judge model</button>
-              </div>
-              <div class="arena-grid" id="arenaResults"></div>
-            </div>
-          </div>
-        </section>
+        <!--include views/arena.html-->
 
-        <!-- DOCS VIEW (Continue @Docs parity) -->
-        <section class="view hidden" id="docsView">
-          <div class="card tall">
-            <header><span>📚 Docs indexes (@Docs)</span><span id="docsState">0 indexed</span></header>
-            <div class="scroll stack">
-              <div class="row">
-                <input id="docsUrl" placeholder="Docs URL, e.g. https://react.dev/reference" inputmode="url" />
-                <button class="primary" id="addDoc">Index</button>
-              </div>
-              <p class="muted">Indexed pages become @Docs context in chat. On CORS-friendly sites the live page text is fetched; otherwise the index entry is kept as a reference for the model.</p>
-              <div class="cards" id="docsList"></div>
-            </div>
-          </div>
-          <div class="card">
-            <header>📜 Rules (Continue rules parity)</header>
-            <div class="scroll stack">
-              <p class="muted">Rules are injected into every system prompt — like <code>.continue/rules</code>.</p>
-              <div class="cards" id="rulesList"></div>
-              <div class="row">
-                <input id="newRule" placeholder="e.g. Always write TypeScript, prefer named exports" />
-                <button class="secondary" id="addRule">＋ Add</button>
-              </div>
-            </div>
-          </div>
-        </section>
+        <!--include views/docs.html-->
 
-        <!-- AGENTS VIEW (Continue Hub custom agents parity) -->
-        <section class="view hidden" id="agentsView">
-          <div class="card tall">
-            <header><span>🧩 Custom agents</span><span id="agentsState"></span></header>
-            <div class="scroll stack">
-              <p class="muted">Custom agents bundle a name, system prompt and preferred model — like agents on the Continue hub. Tap Use to make one active.</p>
-              <div class="cards" id="agentsList"></div>
-            </div>
-          </div>
-          <div class="card">
-            <header>Agent creator</header>
-            <div class="scroll stack">
-              <label>Name <input id="agentName" placeholder="e.g. iOS Swift Mentor" /></label>
-              <label>System prompt
-                <textarea id="agentPrompt" rows="4" placeholder="You are an expert Swift/SwiftUI mentor. Give concise, correct answers with code samples…"></textarea>
-              </label>
-              <label>Model <select id="agentModel"></select></label>
-              <button class="primary" id="createAgent">✨ Create agent</button>
-              <hr style="border:0;border-top:1px solid var(--line);width:100%" />
-              <p class="muted">🧾 Continue config — import/export a <code>config.json</code>-style file with models, rules, docs and agents.</p>
-              <div class="row">
-                <button class="secondary" id="exportConfig">Export config</button>
-                <button class="secondary" id="importConfig">Import config</button>
-                <input id="importConfigFile" type="file" accept="application/json" hidden />
-              </div>
-            </div>
-          </div>
-        </section>
+        <!--include views/agents.html-->
 
-        <!-- HISTORY VIEW -->
-        <section class="view hidden" id="historyView">
-          <div class="card tall">
-            <header><span>Performance / cost history</span><span id="historyState"></span></header>
-            <div class="scroll cards" id="historyList"></div>
-          </div>
-          <div class="card">
-            <header>Research / reasoning blocks</header>
-            <div class="scroll stack">
-              <textarea id="researchPrompt" rows="4" placeholder="Research topic or implementation uncertainty — get a visible reasoning block…"></textarea>
-              <button class="primary" id="makeResearch">🧠 Create reasoning block</button>
-              <div class="cards" id="researchCards"></div>
-            </div>
-          </div>
-        </section>
+        <!--include views/history.html-->
 
-        <!-- SETTINGS VIEW -->
-        <section class="view hidden" id="settingsView">
-          <div class="card wide tall">
-            <header>⚙️ Power settings</header>
-            <div class="scroll settings-grid">
-              <label>Primary model <select id="primaryModel"></select></label>
-              <label>Fallback model <select id="fallbackModel"></select></label>
-              <label>Autocomplete model <select id="autocompleteModel"></select></label>
-              <label>Judge model <select id="judgeModel"></select></label>
-              <label>Reasoning effort
-                <select id="reasoningLevel">
-                  <option>off</option><option>low</option><option selected>medium</option><option>high</option><option>maximum</option>
-                </select>
-              </label>
-              <label>Temperature <input id="temperature" type="number" min="0" max="2" step="0.1" /></label>
-              <label>Top P <input id="topP" type="number" min="0" max="1" step="0.05" /></label>
-              <label>Top K <input id="topK" type="number" min="0" step="1" /></label>
-              <label>Max output tokens <input id="maxTokens" type="number" min="1" step="128" /></label>
-              <label>Context size <input id="contextSize" type="number" min="1" step="1024" /></label>
-              <label>Seed <input id="seedValue" type="number" /></label>
-              <label>Routing preference
-                <select id="routingPref"><option>quality</option><option>latency</option><option>price</option><option>privacy</option></select>
-              </label>
-              <label>Fallback behavior
-                <select id="fallbackBehavior"><option>ask</option><option>auto-fallback</option><option>stop</option></select>
-              </label>
-              <label>Theme
-                <select id="themePref"><option value="dark">🌙 Dark</option><option value="light">☀️ Light</option></select>
-              </label>
-              <label>History retention
-                <select id="retention"><option>session</option><option selected>30 days</option><option>forever</option></select>
-              </label>
-              <label><input id="streamResponses" type="checkbox" checked /> 🌊 Stream responses</label>
-              <label><input id="agentApproval" type="checkbox" checked /> Require approval before writes/tools</label>
-              <label><input id="allowWrites" type="checkbox" /> Allow file writes in Agent</label>
-              <label><input id="hapticsToggle" type="checkbox" checked /> 📳 Haptic feedback</label>
-              <label><input id="syntaxHl" type="checkbox" /> 🎨 Syntax highlighting in editor</label>
-              <label><input id="autoTest" type="checkbox" /> Auto-lint after edits</label>
-              <label><input id="compactMode" type="checkbox" /> Compact phone mode</label>
-              <label><input id="animations" type="checkbox" checked /> Animations</label>
-            </div>
-          </div>
-        </section>
+        <!--include views/settings.html-->
 
         <div class="status">
           <span class="dot" id="statusDot"></span>
@@ -318,71 +69,10 @@
         </div>
       </main>
 
-      <!-- ============ ASSISTANT PANEL ============ -->
-      <aside class="panel assistant collapsed" id="assistantPanel" aria-label="Assistant">
-        <div class="assistant-head">
-          <div>
-            <h2 id="assistantTitle">Assistant</h2>
-            <p class="subtitle" id="assistantSub">Chat · Plan · Edit · Agent · Arena</p>
-          </div>
-          <button class="ghost" id="closeAssistant">Put aside</button>
-        </div>
-        <div class="messages" id="messages"></div>
-        <div class="composer">
-          <div class="composer-shell">
-            <div class="slash-menu hidden" id="slashMenu"></div>
-            <div class="ctx-chips" id="ctxChips"></div>
-            <textarea id="prompt" placeholder="Ask — or type / for commands, @ for context"></textarea>
-          </div>
-          <div class="composer-row">
-            <select id="chatProvider" aria-label="Provider">
-              <option value="auto">AUTO</option>
-              <option value="ollama">Ollama</option>
-              <option value="openrouter">OpenRouter</option>
-            </select>
-            <span></span>
-            <button class="secondary" id="micBtn" title="Voice input">🎙️</button>
-            <button class="secondary hidden" id="stopBtn" title="Stop generating">⏹</button>
-            <button class="primary" id="sendPrompt">Send</button>
-          </div>
-        </div>
-      </aside>
+      <!--include views/assistant.html-->
     </div>
 
-    <button class="primary assistant-fab" id="assistantFab" aria-label="Open assistant">✨</button>
-    <button class="primary plus-fab" id="mobilePlus" aria-label="Actions">＋</button>
-
-    <nav class="mobile-dock" aria-label="Mobile navigation">
-      <button class="active" data-view="chat"><b>💬</b>Chat</button>
-      <button data-view="models"><b>🔥</b>Models</button>
-      <button data-view="workspace"><b>💻</b>Code</button>
-      <button data-view="arena"><b>🥊</b>Arena</button>
-      <button data-view="docs"><b>📚</b>Docs</button>
-      <button data-view="settings"><b>⚙️</b>More</button>
-    </nav>
-
-    <div class="toast" id="toast" role="status"></div>
-
-    <div class="modal" id="welcome">
-      <div class="modal-inner">
-        <h2>ForgePilot Local · Continue.dev Workbench</h2>
-        <p class="muted" style="font-size:14px;line-height:1.6">
-          A single-file, iPhone-first AI workbench with the real Continue.dev feature set:
-          <b>Chat / Plan / Edit / Agent modes</b>, <b>streaming</b>, <b>tool calling</b>,
-          <b>autocomplete</b>, <b>@Docs</b>, <b>custom agents</b>, <b>rules</b>, <b>model arena</b>,
-          <b>voice input</b>, <b>haptics</b>, <b>live HTML preview</b> and <b>PWA install</b> —
-          powered by Ollama locally or OpenRouter cloud.
-        </p>
-        <p class="muted">Tip: swipe left/right on the workspace to switch views. Add to Home Screen for a full-screen app feel.</p>
-        <button class="primary" id="startBtn">🚀 Launch workbench</button>
-      </div>
-    </div>
-
-    <div class="sheet hidden" id="actionSheet">
-      <div class="sheet-inner" id="actionSheetInner">
-        <div class="sheet-grab"></div>
-      </div>
-    </div>
+    <!--include views/overlays.html-->
 
     <script>
 /*__SCRIPT__*/

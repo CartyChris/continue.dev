@@ -1,0 +1,67 @@
+name: ForgePilot Local
+
+on:
+  pull_request:
+    paths:
+      - "docs-site/forgepilot/**"
+      - "docs-site/public/forgepilot-local/**"
+      - ".github/workflows/forgepilot.yml"
+  push:
+    branches:
+      - main
+      - "claude/**"
+    paths:
+      - "docs-site/forgepilot/**"
+      - "docs-site/public/forgepilot-local/**"
+      - ".github/workflows/forgepilot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forgepilot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: ".nvmrc"
+      - name: Run unit tests
+        run: node --test docs-site/forgepilot/test/*.test.mjs
+      - name: Check that the shipped page is up to date
+        run: node docs-site/forgepilot/build.mjs --check
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: ".nvmrc"
+      - name: Install Playwright
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
+          npx --prefix "$RUNNER_TEMP/pw" playwright install --with-deps ${{ matrix.browser }}
+      - name: Run browser tests
+        run: node --test docs-site/forgepilot/test/browser/page.browser.mjs
+        env:
+          FORGEPILOT_BROWSER: ${{ matrix.browser }}
+          PLAYWRIGHT_DIR: ${{ runner.temp }}/pw
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: forgepilot-shots-${{ matrix.browser }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 7

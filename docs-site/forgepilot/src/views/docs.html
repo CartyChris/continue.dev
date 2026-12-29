@@ -1,0 +1,25 @@
+<!-- DOCS VIEW (Continue @Docs parity) -->
+<section class="view hidden" id="docsView">
+  <div class="card tall">
+    <header><span>📚 Docs indexes (@Docs)</span><span id="docsState">0 indexed</span></header>
+    <div class="scroll stack">
+      <div class="row">
+        <input id="docsUrl" placeholder="Docs URL, e.g. https://react.dev/reference" inputmode="url" />
+        <button class="primary" id="addDoc">Index</button>
+      </div>
+      <p class="muted">Indexed pages become @Docs context in chat. On CORS-friendly sites the live page text is fetched; otherwise the index entry is kept as a reference for the model.</p>
+      <div class="cards" id="docsList"></div>
+    </div>
+  </div>
+  <div class="card">
+    <header>📜 Rules (Continue rules parity)</header>
+    <div class="scroll stack">
+      <p class="muted">Rules are injected into every system prompt — like <code>.continue/rules</code>.</p>
+      <div class="cards" id="rulesList"></div>
+      <div class="row">
+        <input id="newRule" placeholder="e.g. Always write TypeScript, prefer named exports" />
+        <button class="secondary" id="addRule">＋ Add</button>
+      </div>
+    </div>
+  </div>
+</section>

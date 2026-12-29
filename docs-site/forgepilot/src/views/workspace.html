@@ -1,0 +1,35 @@
+<!-- WORKSPACE VIEW -->
+<section class="view hidden" id="workspaceView">
+  <div class="card tall">
+    <header>
+      <span id="activePath">src/app.js</span>
+      <span class="row">
+        <button class="ghost" id="aiEditBtn" title="AI edit (Continue inline edit)">✨ AI Edit</button>
+        <button class="ghost" id="previewBtn" title="Live HTML preview">👁️</button>
+        <button class="ghost" id="syntaxBtn" title="Toggle syntax highlighting">🎨</button>
+      </span>
+    </header>
+    <div class="editor-wrap">
+      <pre class="editor-hl hidden" id="editorHl" aria-hidden="true"></pre>
+      <textarea id="editor" class="editor" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+      <div class="autocomplete hidden" id="autocompleteBox"></div>
+    </div>
+  </div>
+  <div class="card">
+    <header>Project awareness</header>
+    <div class="scroll stack">
+      <div class="filetree" id="fileTree"></div>
+      <button class="secondary" id="newFile2">＋ New file</button>
+      <div class="cardlet"><strong>Context pack</strong><p class="muted" id="contextPack"></p></div>
+      <div class="cardlet">
+        <strong>Edit diff</strong>
+        <div class="diff" id="diffBox">Tap ✨ AI Edit to get a real LLM-powered rewrite of the current file, then review here.</div>
+        <div class="row" style="margin-top:8px">
+          <button class="primary" id="acceptDiff">✓ Accept</button>
+          <button class="secondary" id="rejectDiff">✕ Reject</button>
+          <button class="ghost" id="undoDiff">↶ Undo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

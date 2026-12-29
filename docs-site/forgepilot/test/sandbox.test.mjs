@@ -240,3 +240,22 @@ test("a runner page keeps hostile code inside its data", () => {
   assert.equal(html.match(/<\/script>/g).length, 1);
   assert.match(html, /Content-Security-Policy/);
 });
+
+test("a style file that imports itself does not grow without end", () => {
+  const files = {
+    "index.html": '<link rel="stylesheet" href="a.css">',
+    "a.css": '@import "a.css"; @import "b.css"; @import "b.css"; .a{}',
+    "b.css": '@import "a.css"; .b{}',
+  };
+  const { html } = buildPreview(files, "index.html", { token: "t" });
+  assert.equal(html.split(".b{}").length - 1, 1);
+});
+
+test("odd objects from a frame cannot make the reader throw", () => {
+  const frame = {};
+  const odd = { toString: 1, valueOf: 1 };
+  for (const type of ["console", "result"]) {
+    const data = { forgepilot: "t", type, text: odd, error: odd, value: odd };
+    assert.ok(readSandboxMessage({ source: frame, data }, frame, "t"));
+  }
+});

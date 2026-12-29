@@ -1,0 +1,24 @@
+<!-- MODELS VIEW -->
+<section class="view hidden" id="modelsView">
+  <div class="card wide tall">
+    <header><span>Dynamic model catalog</span><span id="catalogState">not connected</span></header>
+    <div class="scroll stack" id="modelsScroll">
+      <div class="settings-grid">
+        <label>OpenRouter API key
+          <input id="openRouterKey" type="password" placeholder="sk-or-v1-… memory-only unless remembered" autocomplete="off" />
+        </label>
+        <label>Local provider endpoint (OpenAI-compatible)
+          <input id="ollamaUrl" placeholder="http://127.0.0.1:11434/v1/chat/completions" inputmode="url" />
+        </label>
+        <label><input id="rememberKey" type="checkbox" /> 🔒 Remember key on this device <span class="muted">(less secure)</span></label>
+        <button class="primary" id="connectOpenRouter">Connect + load catalog</button>
+        <button class="secondary" id="detectLocal">🔎 Detect local models (Ollama / LM Studio)</button>
+        <button class="secondary" id="clearKey">Forget API key</button>
+      </div>
+      <div class="filterbar" id="modelFilters"></div>
+      <input id="modelSearch" placeholder="Search catalog: kimi, deepseek, qwen, claude, free, vision…" />
+      <p class="muted">💡 Pull down to refresh the catalog. Tap a card to make it your primary model.</p>
+      <div class="model-grid" id="modelGrid"></div>
+    </div>
+  </div>
+</section>

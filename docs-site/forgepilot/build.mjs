@@ -14,6 +14,7 @@ import vm from "node:vm";
 const IMPORT = /^import \{([^}]*)\} from "\.\/([\w.-]+\.mjs)";(?=\n|$)/;
 const DECLARATION =
   /^(export )?(?:(?:const|let|var|class) |(?:async )?function\*? ?)([\w$]+)/;
+const INCLUDE = /^([ \t]*)<!--include (views\/[\w.-]+)-->$/gm;
 const EXPORTABLE = /^export (?:const|class|function|async function)\b/;
 
 const parses = (code) => {
@@ -23,17 +24,23 @@ const parses = (code) => {
     return false;
   }
 };
-const indent = (lines) => lines.map((line) => line && `      ${line}`);
+const indent = (lines, by = "      ") => lines.map((line) => line && by + line);
 
-function readLines(srcDir, file) {
+/** The sorted names in a folder of src/, none if there is no such folder. */
+const list = (srcDir, folder) =>
+  existsSync(join(srcDir, folder))
+    ? readdirSync(join(srcDir, folder)).sort()
+    : [];
+
+function readLines(srcDir, file, banned = /<\/script|<!--/i) {
   const lines = readFileSync(join(srcDir, file), "utf8")
     .replace(/\n$/, "")
     .split("\n");
   lines.forEach((line, i) => {
-    const bad = /<\/script|<!--/i.exec(line);
+    const bad = banned.exec(line);
     if (bad)
       throw new Error(
-        `${file}:${i + 1}: split "${bad[0]}", it breaks the page`,
+        `${file}:${i + 1}: "${bad[0]}" is not allowed, it breaks the page`,
       );
   });
   return lines;
@@ -82,12 +89,9 @@ function readCore(srcDir, name) {
 }
 
 function readAllCore(srcDir) {
-  const dir = join(srcDir, "core");
-  if (!existsSync(dir)) return [];
   const parts = new Map(
-    readdirSync(dir)
+    list(srcDir, "core")
       .filter((name) => name.endsWith(".mjs"))
-      .sort()
       .map((name) => [name, readCore(srcDir, name)]),
   );
   const owners = new Map();
@@ -125,6 +129,25 @@ function checkSyntax(code, origins) {
   }
 }
 
+/** The template with its include lines replaced by the files in views/. */
+function readTemplate(srcDir) {
+  const unused = new Set(list(srcDir, "views").map((name) => `views/${name}`));
+  const views = new Set(unused);
+  const html = readFileSync(join(srcDir, "template.html"), "utf8").replace(
+    INCLUDE,
+    (_, by, file) => {
+      if (!views.has(file))
+        throw new Error(`template.html: no such view: ${file}`);
+      unused.delete(file);
+      const banned = /<(?:script|style)|^\s*<!--include .*/i;
+      return indent(readLines(srcDir, file, banned), by).join("\n");
+    },
+  );
+  if (unused.size)
+    throw new Error(`not included by template.html: ${[...unused].join(", ")}`);
+  return html;
+}
+
 export function buildHtml(srcDir) {
   const ui = readdirSync(join(srcDir, "ui"))
     .filter((name) => name.endsWith(".js"))
@@ -143,13 +166,17 @@ export function buildHtml(srcDir) {
       [...numbers, numbers.at(-1)].map((number) => `${file}:${number}`),
     ),
   );
+  const styles = list(srcDir, "styles")
+    .filter((name) => name.endsWith(".css"))
+    .map((name) => `styles/${name}`);
   const content = {
-    STYLES: indent(readLines(srcDir, "styles.css")).join("\n"),
+    STYLES: ["styles.css", ...styles]
+      .flatMap((file) => indent(readLines(srcDir, file)))
+      .join("\n"),
     SCRIPT: script,
   };
-  const template = readFileSync(join(srcDir, "template.html"), "utf8");
   const found = [];
-  const html = template.replace(
+  const html = readTemplate(srcDir).replace(
     /^\/\*__(STYLES|SCRIPT)__\*\/$/gm,
     (_, name) => {
       found.push(name);

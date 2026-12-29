@@ -1,0 +1,29 @@
+<!-- ============ ASSISTANT PANEL ============ -->
+<aside class="panel assistant collapsed" id="assistantPanel" aria-label="Assistant">
+  <div class="assistant-head">
+    <div>
+      <h2 id="assistantTitle">Assistant</h2>
+      <p class="subtitle" id="assistantSub">Chat · Plan · Edit · Agent · Arena</p>
+    </div>
+    <button class="ghost" id="closeAssistant">Put aside</button>
+  </div>
+  <div class="messages" id="messages"></div>
+  <div class="composer">
+    <div class="composer-shell">
+      <div class="slash-menu hidden" id="slashMenu"></div>
+      <div class="ctx-chips" id="ctxChips"></div>
+      <textarea id="prompt" placeholder="Ask — or type / for commands, @ for context"></textarea>
+    </div>
+    <div class="composer-row">
+      <select id="chatProvider" aria-label="Provider">
+        <option value="auto">AUTO</option>
+        <option value="ollama">Ollama</option>
+        <option value="openrouter">OpenRouter</option>
+      </select>
+      <span></span>
+      <button class="secondary" id="micBtn" title="Voice input">🎙️</button>
+      <button class="secondary hidden" id="stopBtn" title="Stop generating">⏹</button>
+      <button class="primary" id="sendPrompt">Send</button>
+    </div>
+  </div>
+</aside>

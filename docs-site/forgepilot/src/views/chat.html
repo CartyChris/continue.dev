@@ -1,0 +1,44 @@
+<!-- CHAT VIEW -->
+<section class="view" id="chatView">
+  <div class="card tall">
+    <header><span>Mode + provider</span><span id="readyState">ready</span></header>
+    <div class="scroll stack">
+      <div class="modebar" role="tablist" aria-label="Mode">
+        <button class="mode active" data-mode="chat">💬 Chat<br /><span class="muted">conversation</span></button>
+        <button class="mode" data-mode="plan">🗺️ Plan<br /><span class="muted">read-only</span></button>
+        <button class="mode" data-mode="edit">✏️ Edit<br /><span class="muted">inline diffs</span></button>
+        <button class="mode" data-mode="agent">🤖 Agent<br /><span class="muted">tool loop</span></button>
+      </div>
+      <div class="row">
+        <label class="chip active"><input type="radio" name="provider" value="ollama" checked /> 🏠 Ollama · Local</label>
+        <label class="chip"><input type="radio" name="provider" value="openrouter" /> ☁️ OpenRouter · Cloud</label>
+      </div>
+      <div class="cardlet">
+        <strong>🧭 Transparent AUTO router</strong>
+        <p class="muted" id="autoAnalysis">
+          Type a task to score coding, reasoning, context and speed needs.
+        </p>
+        <div class="bars" id="autoBars"></div>
+      </div>
+      <textarea
+        id="mainPrompt"
+        rows="7"
+        placeholder="Ask anything — refactor this component, generate an HTML game, compare models, or let the Agent edit your files…"
+      ></textarea>
+      <button class="primary" id="sendMain">Send to selected mode</button>
+    </div>
+  </div>
+  <div class="card">
+    <header>📱 Phone-first quick actions</header>
+    <div class="scroll stack">
+      <button class="quick" data-quick="newchat">＋ New chat</button>
+      <button class="quick" data-quick="html">🌐 Generate HTML app</button>
+      <button class="quick" data-quick="agent">🤖 Open agent</button>
+      <button class="quick" data-quick="arena">🥊 Compare models</button>
+      <button class="quick" data-quick="import">📎 Import file</button>
+      <button class="quick" data-quick="preview">👁️ Preview HTML</button>
+      <button class="quick" data-quick="share">📤 Share chat</button>
+      <button class="quick" data-quick="rules">📜 Edit rules</button>
+    </div>
+  </div>
+</section>

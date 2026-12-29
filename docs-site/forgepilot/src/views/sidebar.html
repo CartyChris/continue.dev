@@ -1,0 +1,30 @@
+<!-- ============ SIDEBAR (desktop / tablet) ============ -->
+<aside class="panel sidebar">
+  <div class="brand">
+    <div class="logo"></div>
+    <div>
+      <h1>ForgePilot Local</h1>
+      <p class="subtitle">Continue.dev · iOS-first</p>
+    </div>
+  </div>
+  <nav class="nav" aria-label="Sections">
+    <button class="active" data-view="chat">💬 <span>Chat</span></button>
+    <button data-view="models">🔥 <span>Models</span></button>
+    <button data-view="workspace">💻 <span>Workspace</span></button>
+    <button data-view="arena">🥊 <span>Arena</span></button>
+    <button data-view="docs">📚 <span>Docs</span></button>
+    <button data-view="agents">🧩 <span>Agents</span></button>
+    <button data-view="history">📊 <span>History</span></button>
+    <button data-view="settings">⚙️ <span>Settings</span></button>
+  </nav>
+  <div class="metric-grid">
+    <div class="metric"><b id="fileCount">0</b><span>files</span></div>
+    <div class="metric"><b id="modelCount">0</b><span>models</span></div>
+    <div class="metric"><b id="costMetric">$0</b><span>est. cost</span></div>
+    <div class="metric"><b id="modeMetric">Chat</b><span>mode</span></div>
+  </div>
+  <button class="action" id="exportBtn">⬇️ Export workspace</button>
+  <button class="action" id="importBtn">⬆️ Import JSON</button>
+  <button class="action side-extra" id="configBtn">🧾 Continue config</button>
+  <input id="importFile" type="file" accept="application/json" hidden />
+</aside>

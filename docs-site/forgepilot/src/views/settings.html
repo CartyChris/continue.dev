@@ -1,0 +1,43 @@
+<!-- SETTINGS VIEW -->
+<section class="view hidden" id="settingsView">
+  <div class="card wide tall">
+    <header>⚙️ Power settings</header>
+    <div class="scroll settings-grid">
+      <label>Primary model <select id="primaryModel"></select></label>
+      <label>Fallback model <select id="fallbackModel"></select></label>
+      <label>Autocomplete model <select id="autocompleteModel"></select></label>
+      <label>Judge model <select id="judgeModel"></select></label>
+      <label>Reasoning effort
+        <select id="reasoningLevel">
+          <option>off</option><option>low</option><option selected>medium</option><option>high</option><option>maximum</option>
+        </select>
+      </label>
+      <label>Temperature <input id="temperature" type="number" min="0" max="2" step="0.1" /></label>
+      <label>Top P <input id="topP" type="number" min="0" max="1" step="0.05" /></label>
+      <label>Top K <input id="topK" type="number" min="0" step="1" /></label>
+      <label>Max output tokens <input id="maxTokens" type="number" min="1" step="128" /></label>
+      <label>Context size <input id="contextSize" type="number" min="1" step="1024" /></label>
+      <label>Seed <input id="seedValue" type="number" /></label>
+      <label>Routing preference
+        <select id="routingPref"><option>quality</option><option>latency</option><option>price</option><option>privacy</option></select>
+      </label>
+      <label>Fallback behavior
+        <select id="fallbackBehavior"><option>ask</option><option>auto-fallback</option><option>stop</option></select>
+      </label>
+      <label>Theme
+        <select id="themePref"><option value="dark">🌙 Dark</option><option value="light">☀️ Light</option></select>
+      </label>
+      <label>History retention
+        <select id="retention"><option>session</option><option selected>30 days</option><option>forever</option></select>
+      </label>
+      <label><input id="streamResponses" type="checkbox" checked /> 🌊 Stream responses</label>
+      <label><input id="agentApproval" type="checkbox" checked /> Require approval before writes/tools</label>
+      <label><input id="allowWrites" type="checkbox" /> Allow file writes in Agent</label>
+      <label><input id="hapticsToggle" type="checkbox" checked /> 📳 Haptic feedback</label>
+      <label><input id="syntaxHl" type="checkbox" /> 🎨 Syntax highlighting in editor</label>
+      <label><input id="autoTest" type="checkbox" /> Auto-lint after edits</label>
+      <label><input id="compactMode" type="checkbox" /> Compact phone mode</label>
+      <label><input id="animations" type="checkbox" checked /> Animations</label>
+    </div>
+  </div>
+</section>

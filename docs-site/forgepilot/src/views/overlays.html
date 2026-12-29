@@ -1,0 +1,34 @@
+<button class="primary assistant-fab" id="assistantFab" aria-label="Open assistant">✨</button>
+<button class="primary plus-fab" id="mobilePlus" aria-label="Actions">＋</button>
+
+<nav class="mobile-dock" aria-label="Mobile navigation">
+  <button class="active" data-view="chat"><b>💬</b>Chat</button>
+  <button data-view="models"><b>🔥</b>Models</button>
+  <button data-view="workspace"><b>💻</b>Code</button>
+  <button data-view="arena"><b>🥊</b>Arena</button>
+  <button data-view="docs"><b>📚</b>Docs</button>
+  <button data-view="settings"><b>⚙️</b>More</button>
+</nav>
+
+<div class="toast" id="toast" role="status"></div>
+
+<div class="modal" id="welcome">
+  <div class="modal-inner">
+    <h2>ForgePilot Local · Continue.dev Workbench</h2>
+    <p class="muted" style="font-size:14px;line-height:1.6">
+      A single-file, iPhone-first AI workbench with the real Continue.dev feature set:
+      <b>Chat / Plan / Edit / Agent modes</b>, <b>streaming</b>, <b>tool calling</b>,
+      <b>autocomplete</b>, <b>@Docs</b>, <b>custom agents</b>, <b>rules</b>, <b>model arena</b>,
+      <b>voice input</b>, <b>haptics</b>, <b>live HTML preview</b> and <b>PWA install</b> —
+      powered by Ollama locally or OpenRouter cloud.
+    </p>
+    <p class="muted">Tip: swipe left/right on the workspace to switch views. Add to Home Screen for a full-screen app feel.</p>
+    <button class="primary" id="startBtn">🚀 Launch workbench</button>
+  </div>
+</div>
+
+<div class="sheet hidden" id="actionSheet">
+  <div class="sheet-inner" id="actionSheetInner">
+    <div class="sheet-grab"></div>
+  </div>
+</div>
