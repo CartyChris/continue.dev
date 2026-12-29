@@ -298,13 +298,15 @@ function mdFenceInfo(info) {
   return { lang: head, file: looksLikePath(rest) ? rest : "" };
 }
 
-function mdCodeBlock({ lang, file, code }, options) {
+function mdCodeBlock({ lang, file, code, closed }, options) {
   const button = (action, label) =>
     '<button type="button" class="code-btn" ' +
     `data-code-action="${action}">${label}</button>`;
   let buttons = button("copy", "Copy");
-  if (options.actions)
+  if (options.actions && closed)
     buttons += button("apply", "Apply") + button("insert", "Insert");
+  else if (options.actions && !options.live)
+    buttons += '<small class="code-open">Not complete</small>';
   const body = options.highlight
     ? options.highlight(code, lang)
     : mdEscape(code);
@@ -514,7 +516,8 @@ function mdBlocks(lines, ctx, depth = 0, tight = false) {
   return out;
 }
 
-// options.actions adds Apply and Insert buttons to code blocks;
+// options.actions adds Apply and Insert buttons to closed code blocks, and a
+// remark to one that is not, unless options.live: the text is still arriving;
 // options.highlight(code, lang) must return safe HTML.
 export function renderMarkdown(text, options = {}) {
   return mdBlocks(mdLinesOf(text), { options, found: null });

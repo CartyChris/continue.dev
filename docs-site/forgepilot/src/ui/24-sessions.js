@@ -14,7 +14,7 @@ function openChat(id) {
   openAssistant(true);
 }
 /** Add a chat that already has messages, and open it unless told not to. */
-function chatAddSession({ title, messages, cost = 0 }, open = true) {
+function chatAddSession({ title, messages }, open = true) {
   const before = state.sessionId;
   state = newSession({ ...state, sessionId: null });
   const id = state.sessionId;
@@ -22,7 +22,7 @@ function chatAddSession({ title, messages, cost = 0 }, open = true) {
     ...state,
     sessionId: open ? id : before,
     sessions: state.sessions.map((session) =>
-      session.id === id ? { ...session, title, messages, cost } : session,
+      session.id === id ? { ...session, title, messages } : session,
     ),
   };
   save();

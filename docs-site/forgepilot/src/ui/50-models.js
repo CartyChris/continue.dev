@@ -241,6 +241,15 @@ function panelCatalogEntry(raw) {
     ...(Number.isFinite(raw.context_length)
       ? { context_length: raw.context_length }
       : {}),
+    ...(raw.top_provider?.max_completion_tokens > 0
+      ? {
+          top_provider: {
+            max_completion_tokens: Number(
+              raw.top_provider.max_completion_tokens,
+            ),
+          },
+        }
+      : {}),
     ...(Number.isFinite(raw.created) ? { created: raw.created } : {}),
     pricing: {
       prompt: price(raw.pricing?.prompt),

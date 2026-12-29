@@ -5,10 +5,16 @@ import { bootUi, streamResponse } from "./helpers/ui.mjs";
 // Stands in for the chat and workspace parts. Notices are drawn the way a
 // person meets them: a line with a button.
 const stubs = `
-function addNotice(text, { action, run } = {}) {
+function chatNotice(id, text, { buttons = [] } = {}) {
   const line = make("div", { class: "notice", text });
-  if (action) line.append(make("button", { type: "button", text: action, onclick: run }));
+  for (const { label, run } of buttons)
+    line.append(make("button", { type: "button", text: label, onclick: run }));
   document.querySelector("#messages").append(line);
+}
+function chatMessages(id, change, { cost }) {
+  const sessions = state.sessions.map((s) =>
+    s.id === id ? { ...s, cost: s.cost + cost } : s);
+  state = { ...state, sessions };
 }
 function openAssistant() {}
 function exportWorkspaceFile() {}
@@ -128,6 +134,7 @@ function makeReply(page) {
     reasoning: () => {},
     tool: (line) => reply.lines.set(line.id, { ...line }),
     note: (text) => reply.notes.push(text),
+    changed: (run) => (reply.run = plain(run)),
     finish: (result) => (reply.finished = plain(result)),
     // The same as in 20-chat.js.
     fail: (message, partial, { buttons = [] } = {}) => {

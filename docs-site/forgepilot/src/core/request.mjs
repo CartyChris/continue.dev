@@ -55,6 +55,20 @@ function requestNumber_(value) {
   return Number.isFinite(number) ? number : undefined;
 }
 
+/** How long an answer may be: never more than the model can write. */
+export function answerLimit(maxTokens, modelInfo) {
+  const own = modelInfo?.top_provider?.max_completion_tokens;
+  const context = modelInfo?.context_length;
+  return Math.max(
+    1,
+    Math.min(
+      maxTokens,
+      own > 0 ? own : Infinity,
+      context > 0 ? Math.floor(context / 2) : Infinity,
+    ),
+  );
+}
+
 export function buildRequest({
   provider,
   model,
@@ -73,7 +87,7 @@ export function buildRequest({
     model,
     messages,
     stream: !!stream,
-    max_tokens: maxTokens > 0 ? maxTokens : 2048,
+    max_tokens: answerLimit(maxTokens > 0 ? maxTokens : 2048, modelInfo),
   };
   const set = (name, value) => {
     if (value !== undefined) body[name] = value;

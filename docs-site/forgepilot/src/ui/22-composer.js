@@ -129,6 +129,7 @@ function chatStart(
     model,
     extra = [],
     replaces,
+    file,
   } = {},
 ) {
   const again = regenerate
@@ -140,8 +141,17 @@ function chatStart(
   const chips = [...extra, ...(items || state.ctx)].map(chatToken);
   const pictures = (images || chatImages).slice(0, 6);
   if (!again && !text.trim() && !chips.length && !pictures.length) return null;
-  if (mode === "edit" && !Object.hasOwn(state.files, state.active)) {
-    toast("Open a file first, then say what to change in it.");
+  // An earlier message is about the file it was sent for, not the open one.
+  const about = again ?? (replaces?.mode === "edit" ? replaces : null);
+  const named = file ?? about?.file;
+  const path = named ?? state.active;
+  if (mode === "edit" && !Object.hasOwn(state.files, path)) {
+    toast(
+      named
+        ? `${approvalName(named)} is no longer in this project. Open the file to change, and send a new message.`
+        : "Open a file first, then say what to change in it.",
+      { long: Boolean(named) },
+    );
     return null;
   }
   if (chatOverBudget()) return null;
@@ -149,7 +159,7 @@ function chatStart(
   if (!task) return null;
   openAssistant(true);
   return chatRun(task, {
-    ...{ text, mode, chips, pictures, model, again, replaces },
+    ...{ text, mode, chips, pictures, model, again, replaces, path },
     clearChips: !again && !items,
     clearImages: !again && !images,
   });
@@ -161,17 +171,28 @@ async function sendPrompt(text, options) {
   await run;
   return true;
 }
-const chatRetry = () => chatStart("", { regenerate: true });
+const chatRetry = (options) => chatStart("", { ...options, regenerate: true });
+/** Send a changed message again, in the place of the one that is back. */
+const chatResend = (message, replaces, options) =>
+  chatStart(message.content, {
+    mode: message.mode,
+    items: message.ctx || [],
+    images: message.images || [],
+    file: message.file,
+    replaces,
+    ...options,
+  });
 
 // Selected text is gone when a message is tried again, so it is remembered.
 const chatSelections = new WeakMap();
 /** Everything up to the first await happens at once, before the box is emptied. */
 async function chatRun(task, options) {
-  const { text, mode, chips, pictures, model, again, replaces } = options;
+  const { text, mode, chips, pictures, model, again, replaces, path } = options;
   const provider = chatProvider();
+  const { sessions } = state;
+  let previous = [];
   try {
     let message = again;
-    let previous = [];
     let unknown = [];
     const { messages = [] } = currentSession(state) || {};
     if (again) {
@@ -179,8 +200,11 @@ async function chatRun(task, options) {
       previous = messages.slice(end);
       state = truncateFrom(state, end);
     } else {
-      if (messages.includes(replaces))
-        state = truncateFrom(state, messages.indexOf(replaces));
+      if (messages.includes(replaces)) {
+        const at = messages.indexOf(replaces);
+        previous = messages.slice(at);
+        state = truncateFrom(state, at);
+      }
       const mentions = chatMentions(text, chips);
       unknown = mentions.unknown;
       message = {
@@ -188,6 +212,7 @@ async function chatRun(task, options) {
         content: text.trim() ? text : "Please look at what I attached.",
         mode, // for Try again and Edit
       };
+      if (mode === "edit") message.file = path;
       if (mentions.ctx.length) message.ctx = mentions.ctx;
       if (pictures.length) message.images = pictures;
       state = appendMessage(state, message);
@@ -198,7 +223,7 @@ async function chatRun(task, options) {
     }
     save();
     chatRunning = state.sessionId;
-    chatForgetErrors(chatRunning);
+    chatForgetAttempt(chatRunning);
     const context = chatContext(
       message.ctx || [],
       chatSelections.get(message) ?? "",
@@ -230,8 +255,8 @@ async function chatRun(task, options) {
       await runAgentTask({ content, reply, task, provider, mode });
     else if (mode === "edit") {
       const selection = currentSelection();
-      await editFileWithAI(state.active, content, {
-        selection: selection?.path === state.active ? selection : null,
+      await editFileWithAI(path, content, {
+        selection: selection?.path === path ? selection : null,
         provider,
         reply,
         task,
@@ -251,7 +276,10 @@ async function chatRun(task, options) {
   } catch (error) {
     if (isAbort(error)) chatLive?.finish({ stopped: true });
     else if (chatLive) chatLive.fail(error.message);
-    else toast(`This was not sent. ${error.message}`, { long: true });
+    else {
+      if (previous.length) state = { ...state, sessions };
+      toast(`This was not sent. ${error.message}`, { long: true });
+    }
   } finally {
     chatLive?.finish({ stopped: task.signal.aborted });
     chatRunning = null;
@@ -269,10 +297,13 @@ async function chatAnswer({ messages, reply, task, provider, model }) {
       signal: task.signal,
       onText: reply.text,
       onReasoning: reply.reasoning,
+      chat: reply.sessionId,
     });
   } catch (error) {
-    if (isAbort(error))
-      return reply.finish({ text: error.partial, stopped: true });
+    if (isAbort(error)) {
+      const { partial: text, cost } = error;
+      return reply.finish({ text, cost, counted: true, stopped: true });
+    }
     return chatFailed({ messages, reply, task, provider, model, error });
   }
   if (result.dropped)
@@ -285,38 +316,38 @@ async function chatAnswer({ messages, reply, task, provider, model }) {
     return reply.fail(
       "The model sent an empty answer. Try again, or pick another model.",
     );
-  return reply.finish(result);
+  return reply.finish({ ...result, counted: true });
 }
 /** An answer failed: say why, and use or offer the fallback model. */
 function chatFailed({ messages, reply, task, provider, model, error }) {
   const used = modelFor(provider, model);
   const other = modelFor(provider, state.fallbackModel);
   const noKey = providerOf(provider) === "openrouter" && !sessionKey;
+  const paid = { cost: error.cost, counted: true };
   if (!used || noKey)
     return reply.fail(error.message, error.partial, {
       buttons: [{ label: "Open Models", run: () => chatLeave("models") }],
     });
   const choice = state.settings.fallback;
   if (choice === "stop" || model || !other || other === used)
-    return reply.fail(error.message, error.partial);
+    return reply.fail(error.message, error.partial, paid);
   if (choice === "ask")
     return reply.fail(error.message, error.partial, {
+      ...paid,
       buttons: [
         {
           label: `Try ${other}`,
-          run: () =>
-            chatStart("", {
-              regenerate: true,
-              mode: "chat",
-              model: state.fallbackModel,
-            }),
+          run: (retry) => retry({ mode: "chat", model: state.fallbackModel }),
         },
       ],
     });
-  // The earlier answer comes back only when the fallback fails too.
-  const previous = error.partial ? [] : reply.previous;
-  reply.previous = [];
-  reply.finish({ text: error.partial, stopped: Boolean(error.partial) });
+  // The earlier messages come back only when the fallback fails too.
+  const { previous } = reply;
+  if (previous.length) reply.drop();
+  else {
+    const { partial: text } = error;
+    reply.finish({ ...paid, text, stopped: Boolean(text) });
+  }
   chatNotice(
     reply.sessionId,
     `${used} did not work: ${error.message} Trying ${other} instead.`,
@@ -353,12 +384,12 @@ async function chatShorten() {
       ],
       provider: chatProvider(),
       signal: task.signal,
+      chat: session.id,
     });
     if (!result.text.trim()) throw new Error("The model sent no summary.");
     chatAddSession(
       {
         title: session.title,
-        cost: result.cost || 0,
         messages: [
           {
             role: "user",

@@ -15,14 +15,10 @@ function agentUiMessages(session, content) {
 
 const agentUiAsked = (session) =>
   session?.messages.findLast((message) => message.role === "user")?.content;
-/** For money spent without an answer that is kept. */
+/** For money spent by a chat; the message it was for only shows it. */
 function agentUiAddCost(id, cost) {
   if (!cost) return;
-  const sessions = state.sessions.map((session) =>
-    session.id === id ? { ...session, cost: session.cost + cost } : session,
-  );
-  state = { ...state, sessions };
-  save();
+  chatMessages(id, (messages) => messages, { cost });
   render("side");
 }
 
@@ -139,8 +135,9 @@ function agentUiTitle(name, args) {
   return approvalName(Object.hasOwn(titles, name) ? titles[name] : name);
 }
 
-function agentUiEnding({ reason, text, steps }) {
+function agentUiEnding({ reason, text, steps }, canRaise) {
   const endings = {
+    cut: `The answer reached the length limit before it was complete, so this step was not done.${canRaise ? "" : " This model cannot write longer answers. Ask for smaller steps, or pick another model."}`,
     limit: `It stopped after ${plural(steps, "step")}, the limit in Settings. Ask it to continue to go on.`,
     budget:
       "It stopped because this chat reached your spend limit. You can raise it in Settings.",
@@ -155,6 +152,26 @@ function agentUiEnding({ reason, text, steps }) {
 const agentUiFileList = (paths) =>
   paths.slice(0, 3).map(approvalName).join(", ") +
   (paths.length > 3 ? ` and ${paths.length - 3} more` : "");
+
+/**
+ * Says which files a run changed, with Undo. `run`: the restore point, and
+ * [path, mark of what the run left there] for each file.
+ */
+function agentUiTellChanges(id, run, after) {
+  const paths = run.files.map(([path]) => path).sort();
+  chatNotice(
+    id,
+    `Changed ${plural(paths.length, "file")}: ${agentUiFileList(paths)}`,
+    {
+      after,
+      buttons: [{ label: "Review", run: () => changesShow(run.point) }],
+    },
+  );
+  chatNotice(id, "Not what you wanted? Put the files back as they were.", {
+    after,
+    buttons: [{ label: "Undo", run: () => changesUndoRun(run) }],
+  });
+}
 
 /**
  * Runs the agent (or the planner, which can only read) for the chat's last
@@ -188,7 +205,10 @@ async function agentUiRun({ content, reply, task, provider, mode }) {
 
   let cost = 0;
   let model = modelFor(provider);
+  let asking = null; // the request that is on its way
   let point = null; // the restore point made before the first change
+  let start = null; // the files at that point
+  const marks = new Map(); // path -> mark of what this run left there
   let step = 0;
   let said = "";
   let shortened = false;
@@ -219,17 +239,22 @@ async function agentUiRun({ content, reply, task, provider, mode }) {
     maxSteps: state.settings.maxSteps,
     budget: () => {
       const limit = state.settings.spendLimit;
-      return !limit || (agentUiSession(reply)?.cost ?? 0) + cost < limit;
+      return !limit || (agentUiSession(reply)?.cost ?? 0) < limit;
     },
     call: async ({ messages, tools, onDelta }) => {
-      const answer = await callModel({
+      asking = callModel({
         messages,
         tools,
         provider,
         signal,
         onText: onDelta,
         onReasoning: (delta) => reply.reasoning(delta),
+        chat: session?.id,
+      }).catch((error) => {
+        cost += error.cost || 0;
+        throw error;
       });
+      const answer = await asking;
       cost += answer.cost;
       model = answer.model;
       if (answer.dropped && !shortened) {
@@ -258,14 +283,20 @@ async function agentUiRun({ content, reply, task, provider, mode }) {
         if (!point) {
           snapshot(label);
           point = state.checkpoints.at(-1)?.id;
+          start = state.files;
         }
-        if (tool !== "rename_file") {
-          setFiles(next);
-          return;
+        for (const path of paths) {
+          // Not as this run left it: the person was here, so Undo has to ask.
+          const known = marks.get(path) ?? changesMark(path, start);
+          const isOurs = known === changesMark(path);
+          marks.set(path, isOurs ? changesMark(path, next) : "edited");
         }
-        const [from, to] = paths;
-        const active = state.active === from ? to : state.active;
-        wsKeepPreview(from, to, () => setFiles(next, { active }));
+        if (tool === "rename_file") {
+          const [from, to] = paths;
+          const active = state.active === from ? to : state.active;
+          wsKeepPreview(from, to, () => setFiles(next, { active }));
+        } else setFiles(next);
+        reply.changed({ point, files: [...marks] });
       },
       runCode,
       checkFile,
@@ -300,32 +331,49 @@ async function agentUiRun({ content, reply, task, provider, mode }) {
   });
 
   const { reason, changed, error } = result;
+  // Stop does not wait for the request, but what it cost comes with its end.
+  if (reason === "stopped") await asking?.catch(() => {});
+  const more = changesMoreRoom(model);
   const tools = [...lines.values()].map((line) => ({
     ...line,
     detail: line.detail.slice(0, 300),
   }));
-  cost = Number(cost.toFixed(10));
-  if (reason === "error") {
-    agentUiAddCost(session?.id, cost);
-    reply.fail(error.message, said);
-  } else
+  const paid = { cost: Number(cost.toFixed(10)), counted: true };
+  if (reason === "error") reply.fail(error.message, said, { ...paid, model });
+  else
     reply.finish({
-      text: reason === "stopped" ? said : agentUiEnding(result),
-      cost,
+      ...paid,
+      text: reason === "stopped" ? said : agentUiEnding(result, more),
       model,
       stopped: reason === "stopped",
       tools,
     });
-  if (changed.length) {
-    addNotice(
-      `Changed ${plural(changed.length, "file")}: ${agentUiFileList(changed)}`,
-      { action: "Review", run: () => changesShow(point) },
-    );
-    addNotice("Not what you wanted? Put the files back as they were.", {
-      action: "Undo",
-      run: () => changesRestore(point),
+  if (changed.length)
+    agentUiTellChanges(reply.sessionId, {
+      point,
+      files: [...marks].filter(([path]) => changed.includes(path)),
     });
-  }
+  if (reason === "cut" && more)
+    chatNotice(
+      reply.sessionId,
+      "A longer limit lets it finish what it was writing.",
+      {
+        attempt: true,
+        buttons: [
+          {
+            label: "Raise the limit and go on",
+            run: () =>
+              changesRaise(() =>
+                sendPrompt("Go on where you stopped.", {
+                  mode,
+                  items: [],
+                  images: [],
+                }),
+              ),
+          },
+        ],
+      },
+    );
   buzz(15);
   return { reason, changed };
 }

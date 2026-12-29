@@ -90,6 +90,8 @@ const store = {
   timer: 0,
   dirty: false,
   readOnly: false,
+  mine: null, // does this tab hold the lock? null: not known
+  persistAsked: false,
 };
 const idbRequest = (request) =>
   new Promise((resolve, reject) => {
@@ -107,7 +109,16 @@ async function openStore() {
         setTimeout(() => reject(new Error("The store did not open.")), 4000),
       ),
     ]);
-    db.onversionchange = () => db.close();
+    db.onversionchange = () => {
+      // Another tab deletes everything, or has a newer version.
+      db.close();
+      store.readOnly = true;
+      storeProblem(
+        "ForgePilot was changed in another tab. Changes here are not saved.",
+        "Reload",
+        () => location.reload(),
+      );
+    };
     return db;
   } catch (_) {
     return null;
@@ -115,13 +126,15 @@ async function openStore() {
 }
 const idbGet = async (key) =>
   idbRequest(store.db.transaction("kv").objectStore("kv").get(key));
-const idbPut = (key, value) =>
+const idbWrite = (work) =>
   new Promise((resolve, reject) => {
     const tx = store.db.transaction("kv", "readwrite");
-    tx.objectStore("kv").put(value, key);
+    work(tx.objectStore("kv"));
     tx.oncomplete = () => resolve();
-    tx.onerror = tx.onabort = () => reject(tx.error);
+    // WebKit gives the transaction its error only after the request's.
+    tx.onerror = tx.onabort = ({ target }) => reject(target.error ?? tx.error);
   });
+const idbPut = (key, value) => idbWrite((kv) => kv.put(value, key));
 const localGet = (key) => {
   try {
     return localStorage.getItem(key);
@@ -212,6 +225,8 @@ async function putState(text) {
     const db = await openStore();
     if (!db) throw error;
     store.db = db;
+    // Another tab may have taken over, or deleted everything, meanwhile.
+    if (store.readOnly) throw error;
     await idbPut("state", text);
   }
   localSet(storeMarker, "idb");
@@ -233,8 +248,10 @@ async function writeStore() {
         store.problem = null;
         render("busy");
       }
+      askToKeep();
       return;
     } catch (error) {
+      if (store.readOnly) return;
       problem = error;
       // Less history only helps when room is what is missing.
       if (!isQuota(error)) break;
@@ -252,6 +269,15 @@ async function writeStore() {
   );
   store.problem.saving = true;
 }
+/** Ask once that the browser keeps the work when space runs low. */
+function askToKeep() {
+  // The page also saves by itself, before the person has done anything.
+  if (store.persistAsked || !navigator.userActivation?.hasBeenActive) return;
+  store.persistAsked = true;
+  // Safari and Chromium decide by themselves; Firefox would show a question.
+  if (!/AppleWebKit\//.test(navigator.userAgent)) return;
+  navigator.storage?.persist?.().catch(() => {});
+}
 function save(now = false) {
   store.dirty = true;
   if (now) return writeStore();
@@ -263,19 +289,31 @@ on(document, "visibilitychange", () => {
 });
 on(window, "pagehide", () => writeStore());
 
+/** Take the lock from the tab that has it, which stops saving for good. */
+function takeStore() {
+  if (store.mine || !navigator.locks?.request) return Promise.resolve();
+  return new Promise((resolve) => {
+    const hold = () => {
+      store.mine = true;
+      resolve();
+      return new Promise(() => {});
+    };
+    navigator.locks
+      .request("forgepilot-local", { steal: true }, hold)
+      .catch(() => {
+        store.mine = false;
+        resolve();
+      });
+  });
+}
 /** Two open tabs would overwrite each other's work, so only one saves. */
 function claimStore() {
   if (!navigator.locks?.request) return;
-  const hold = () => new Promise(() => {});
-  const take = () => {
-    navigator.locks
-      .request("forgepilot-local", { steal: true }, hold)
-      .catch(() => {});
-    location.reload();
-  };
+  const take = () => takeStore().then(() => location.reload());
   navigator.locks
     .request("forgepilot-local", { ifAvailable: true }, (lock) => {
-      if (lock) return hold();
+      store.mine = Boolean(lock);
+      if (lock) return new Promise(() => {});
       store.readOnly = true;
       storeProblem(
         "ForgePilot is open in another tab. Changes here are not saved.",
@@ -285,6 +323,7 @@ function claimStore() {
       return undefined;
     })
     .catch(() => {
+      store.mine = false;
       store.readOnly = true;
       storeProblem(
         "ForgePilot moved to another tab. Changes here are not saved.",
@@ -293,6 +332,18 @@ function claimStore() {
       );
     });
 }
+
+/** Tabs tell each other when everything was deleted. */
+const storeChannel =
+  typeof BroadcastChannel === "undefined"
+    ? null
+    : new BroadcastChannel("forgepilot-local");
+if (storeChannel)
+  storeChannel.onmessage = ({ data }) => {
+    if (data !== "deleted") return;
+    store.readOnly = true;
+    location.reload();
+  };
 
 function setKey(value) {
   sessionKey = value.trim();
@@ -576,7 +627,8 @@ function contextBudget(provider, model) {
 function budgetForModel(id) {
   const known = modelInfo(id)?.context_length;
   const size = Math.min(known || Infinity, state.settings.contextSize);
-  const answer = Math.min(state.settings.maxTokens, size / 2);
+  const limit = answerLimit(state.settings.maxTokens, modelInfo(id));
+  const answer = Math.min(limit, size / 2);
   return Math.max(1000, Math.floor(size - answer - 500));
 }
 function networkProblem(provider, url) {
@@ -609,7 +661,10 @@ const pause = (ms, signal) =>
 /**
  * One request to a model. Resolves to { text, reasoning, toolCalls, usage,
  * cost, model, provider, finishReason, dropped }; throws an Error with a
- * sentence for the person (and `partial` text when some had arrived).
+ * sentence for the person, `partial` text when some had arrived, `model` and
+ * `cost`. `costEstimated` marks a cost that the provider did not tell.
+ * However it ends, the cost goes into the totals (not without `record`) and to
+ * `chat`, the id of a chat: nobody else may add it there.
  */
 async function callModel({
   messages,
@@ -621,6 +676,7 @@ async function callModel({
   onReasoning = () => {},
   maxTokens,
   record = true,
+  chat,
 }) {
   const provider = providerOf(choice);
   const model = modelFor(provider, wanted);
@@ -636,11 +692,8 @@ async function callModel({
   const settings = maxTokens
     ? { ...state.settings, maxTokens }
     : state.settings;
-  const fitted = fitMessages(
-    messages,
-    budgetForModel(model) -
-      (tools?.length ? estimateTokens(JSON.stringify(tools)) : 0),
-  );
+  const toolTokens = tools?.length ? estimateTokens(JSON.stringify(tools)) : 0;
+  const fitted = fitMessages(messages, budgetForModel(model) - toolTokens);
   const body = buildRequest({
     provider,
     model,
@@ -680,12 +733,44 @@ async function callModel({
       (provider === "openrouter" ? 120000 : 300000) * (body.stream ? 1 : 5),
     );
   };
+  const lost = (error) => {
+    if (isAbort(error) || error?.name === "SyntaxError") throw error;
+    throw new Error(
+      "The connection was lost while the answer arrived. Try again.",
+    );
+  };
   const started = performance.now();
   let result = null;
+  let sent = false; // a model may be at work, which has to be paid
+  /** Counts this request, once. */
+  const pay = () => {
+    const written = result
+      ? estimateTokens(
+          result.text +
+            result.reasoning +
+            (result.toolCalls || [])
+              .map((call) => call.function.name + call.function.arguments)
+              .join(""),
+        )
+      : 0;
+    let usage = result?.usage;
+    // An error in place of an answer is free.
+    if (!usage && (!sent || (result?.error && !written))) return { cost: 0 };
+    usage ||= {
+      prompt_tokens: messageTokens(fitted.messages) + toolTokens,
+      completion_tokens: written,
+      estimated: true,
+    };
+    const cost = provider === "openrouter" ? costOf(usage, info) : 0;
+    if (record) recordRun(model, provider, started, usage);
+    if (chat) agentUiAddCost(chat, cost);
+    return usage.estimated ? { cost, costEstimated: true } : { cost };
+  };
   try {
     let response;
     for (let attempt = 0; ; attempt += 1) {
       alive();
+      sent = !controller.signal.aborted;
       try {
         response = await fetch(url, {
           method: "POST",
@@ -697,9 +782,11 @@ async function callModel({
         });
       } catch (error) {
         if (isAbort(error)) throw error;
+        sent = false;
         throw new Error(networkProblem(provider, url));
       }
       if (response.ok) break;
+      sent = false;
       const text = await response.text().catch(() => "");
       if (!isRetryable(response.status) || attempt >= 2)
         throw new Error(describeHttpError(response.status, text, provider));
@@ -722,7 +809,7 @@ async function callModel({
         result = parser.result;
       };
       for (;;) {
-        const { done, value } = await reader.read();
+        const { done, value } = await reader.read().catch(lost);
         alive();
         if (done) break;
         deliver(parser.push(decoder.decode(value, { stream: true })));
@@ -730,7 +817,7 @@ async function callModel({
       deliver(parser.push(decoder.decode()));
       deliver(parser.end());
     } else {
-      result = parseCompletion(await response.json());
+      result = parseCompletion(await response.json().catch(lost));
       if (result.reasoning) onReasoning(result.reasoning);
       if (result.text) onText(result.text);
     }
@@ -740,11 +827,10 @@ async function callModel({
       ? new Error("The model stopped answering. Try again.")
       : error;
     failure.partial = result?.text || "";
-    throw failure;
+    throw Object.assign(failure, { model }, pay());
   } finally {
     clearTimeout(idle);
     signal?.removeEventListener("abort", stop);
-    if (result && record) recordRun(model, provider, started, result.usage);
   }
   return {
     text: result.text,
@@ -752,7 +838,7 @@ async function callModel({
     toolCalls: result.toolCalls,
     usage: result.usage,
     finishReason: result.finishReason,
-    cost: provider === "openrouter" ? costOf(result.usage, info) : 0,
+    ...pay(),
     model,
     provider,
     dropped: fitted.dropped,
@@ -764,7 +850,7 @@ function recordRun(model, provider, started, usage) {
   const count = (value) => (Number.isFinite(value) ? tokenText(value) : "?");
   const entry = {
     title: model,
-    meta: `${seconds}s, ${count(usage?.prompt_tokens)} in, ${count(usage?.completion_tokens)} out, ${provider === "openrouter" ? money(cost) : "local"}`,
+    meta: `${seconds}s, ${usage?.estimated ? "about " : ""}${count(usage?.prompt_tokens)} in, ${count(usage?.completion_tokens)} out, ${provider === "openrouter" ? money(cost) : "local"}`,
     body: new Date().toLocaleString(),
     cost,
   };
@@ -778,7 +864,7 @@ function systemPrompt(purpose = state.mode) {
   const agent = activeAgent();
   const paths = Object.keys(state.files);
   const jobs = {
-    chat: "Answer questions and discuss code. When you suggest a change to a file, put it in a fenced code block whose info string is the language and the file path, like ```js src/app.js, so it can be applied with one tap.",
+    chat: "Answer questions and discuss code. When you suggest a change to a file, put it in a fenced code block whose info string is the language and the file path, like ```js src/app.js. Such a block replaces the whole file with one tap, so it must hold the COMPLETE new text of that file, with nothing left out or shortened. Show a part of a file in a block without a path.",
     plan: "You are planning. Read the project with your tools, change nothing, and finish with a numbered plan that names the files to touch and how to check the result.",
     edit: "Rewrite one file. Reply with the COMPLETE new text of that file in a single fenced code block and nothing else.",
     agent:

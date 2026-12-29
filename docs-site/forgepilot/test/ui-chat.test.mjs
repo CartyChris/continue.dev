@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bootUi, streamResponse } from "./helpers/ui.mjs";
+import { bootUi, slowAnswer, streamResponse } from "./helpers/ui.mjs";
 
 // The other parts of the interface are replaced by stand-ins that note their
 // calls, also when the whole interface is built.
 const others =
   "openSheet runAgentTask editFileWithAI proposeChange insertAtCursor " +
   "openPreview openImport exportWorkspaceFile currentSelection " +
-  "currentProblems suggestModel openFile";
+  "currentProblems suggestModel openFile changesNow";
 const stubs = `
+  function agentUiAddCost(id, cost) {
+    chatMessages(id, (messages) => messages, { cost });
+  }
   function icon(name) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("data-name", name);
@@ -106,32 +109,6 @@ async function open(t, { state, seed, answer, ...options } = {}) {
   return page;
 }
 
-/** An answer whose text the test sends piece by piece. */
-function slowAnswer() {
-  const encoder = new TextEncoder();
-  let controller;
-  const stream = new ReadableStream({ start: (c) => (controller = c) });
-  const event = (delta) =>
-    `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`;
-  return {
-    respond: (init) => {
-      init.signal.addEventListener("abort", () =>
-        controller.error(new DOMException("Stopped", "AbortError")),
-      );
-      return new Response(stream, {
-        headers: { "content-type": "text/event-stream" },
-      });
-    },
-    send: (content) => controller.enqueue(encoder.encode(event({ content }))),
-    think: (reasoning) =>
-      controller.enqueue(encoder.encode(event({ reasoning }))),
-    end: () => {
-      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-      controller.close();
-    },
-    fail: () => controller.error(new TypeError("network")),
-  };
-}
 const failure = (status = 400) =>
   new Response(JSON.stringify({ error: { message: "Bad model" } }), {
     status,

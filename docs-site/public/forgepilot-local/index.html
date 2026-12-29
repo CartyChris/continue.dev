@@ -1517,6 +1517,10 @@
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+      .code-open {
+        flex: none;
+        padding: 0 12px;
+      }
       .code-btn {
         flex: none;
         min-width: 44px;
@@ -5481,6 +5485,7 @@ const AGENT_EVENTS = {
   done: "done",
   limit: "limit",
   budget: "limit",
+  cut: "limit",
   stuck: "stopped",
   stopped: "stopped",
   error: "error",
@@ -5532,8 +5537,9 @@ const agentSamePreview = (a, b) =>
 /**
  * Runs the model and its tools until it is done or something stops it.
  * Never rejects. Resolves to { messages, reason, text, steps, changed, error }:
- * reason is "done" | "limit" | "budget" | "stuck" | "stopped" | "error" and
- * changed lists the paths that differ from the start. onDelta takes text.
+ * reason is "done" | "limit" | "budget" | "cut" | "stuck" | "stopped" |
+ * "error" and changed lists the paths that differ from the start. onDelta
+ * takes text.
  */
 async function runAgent(opts) {
   const { mode, call, env, policy, approve, onEvent } = opts;
@@ -5598,13 +5604,14 @@ async function runAgent(opts) {
     const content = reply.text || streamed;
     if (content) text = content;
     if (content && !streamed) emit({ type: "text", delta: content });
-    const failed = aborted || reply.error;
-    const calls =
-      failed || !tools.length ? [] : agentCalls(reply.toolCalls, steps);
+    // The last call of a cut answer has lost its end, and maybe its sense.
+    const cut = reply.finishReason === "length";
+    const isUnusable = aborted || reply.error || cut || !tools.length;
+    const calls = isUnusable ? [] : agentCalls(reply.toolCalls, steps);
     if (calls.length)
       messages.push({ role: "assistant", content, tool_calls: calls });
     else if (content) messages.push({ role: "assistant", content });
-    return { aborted, error: reply.error, calls };
+    return { aborted, error: reply.error, cut, calls };
   };
 
   /** The policy, then the person. "" to go ahead, else why not. */
@@ -5701,12 +5708,13 @@ async function runAgent(opts) {
       if (budget && !budget()) return end("budget");
       const last = steps >= maxSteps;
       if (!last) emit({ type: "step", step: ++steps });
-      const { aborted, error, calls } = last
+      const { aborted, error, cut, calls } = last
         ? await ask([], [{ role: "user", content: AGENT_LAST_WORD }])
         : await ask(tools);
       if (aborted) return end("stopped");
       if (error) return end("error", error);
       if (last) return end("limit");
+      if (cut) return end("cut");
       if (!calls.length) return end("done");
       let reason = "";
       for (const item of calls) {
@@ -6495,6 +6503,20 @@ function requestNumber_(value) {
   return Number.isFinite(number) ? number : undefined;
 }
 
+/** How long an answer may be: never more than the model can write. */
+function answerLimit(maxTokens, modelInfo) {
+  const own = modelInfo?.top_provider?.max_completion_tokens;
+  const context = modelInfo?.context_length;
+  return Math.max(
+    1,
+    Math.min(
+      maxTokens,
+      own > 0 ? own : Infinity,
+      context > 0 ? Math.floor(context / 2) : Infinity,
+    ),
+  );
+}
+
 function buildRequest({
   provider,
   model,
@@ -6513,7 +6535,7 @@ function buildRequest({
     model,
     messages,
     stream: !!stream,
-    max_tokens: maxTokens > 0 ? maxTokens : 2048,
+    max_tokens: answerLimit(maxTokens > 0 ? maxTokens : 2048, modelInfo),
   };
   const set = (name, value) => {
     if (value !== undefined) body[name] = value;
@@ -7857,13 +7879,15 @@ function mdFenceInfo(info) {
   return { lang: head, file: looksLikePath(rest) ? rest : "" };
 }
 
-function mdCodeBlock({ lang, file, code }, options) {
+function mdCodeBlock({ lang, file, code, closed }, options) {
   const button = (action, label) =>
     '<button type="button" class="code-btn" ' +
     `data-code-action="${action}">${label}</button>`;
   let buttons = button("copy", "Copy");
-  if (options.actions)
+  if (options.actions && closed)
     buttons += button("apply", "Apply") + button("insert", "Insert");
+  else if (options.actions && !options.live)
+    buttons += '<small class="code-open">Not complete</small>';
   const body = options.highlight
     ? options.highlight(code, lang)
     : mdEscape(code);
@@ -8073,7 +8097,8 @@ function mdBlocks(lines, ctx, depth = 0, tight = false) {
   return out;
 }
 
-// options.actions adds Apply and Insert buttons to code blocks;
+// options.actions adds Apply and Insert buttons to closed code blocks, and a
+// remark to one that is not, unless options.live: the text is still arriving;
 // options.highlight(code, lang) must return safe HTML.
 function renderMarkdown(text, options = {}) {
   return mdBlocks(mdLinesOf(text), { options, found: null });
@@ -9379,7 +9404,7 @@ function defaultState({ files = {}, models = [], agents = [] } = {}) {
       temperature: 0.4,
       topP: 0.9,
       topK: 40,
-      maxTokens: 2048,
+      maxTokens: 8192,
       contextSize: 128000,
       seed: 0,
       reasoning: "medium",
@@ -9473,7 +9498,18 @@ const stateToolLine = (line) =>
       .map(([key, v]) => [key, typeof v === "string" ? v.slice(0, 4000) : v]),
   );
 
-const stateMessages = (raw, fallbackAt) =>
+// What an agent run changed, for its Undo: the restore point, and for each path
+// the mark of what the run left there.
+const stateRun = (raw) => {
+  const files = (Array.isArray(raw?.files) ? raw.files : [])
+    .filter((f) => Array.isArray(f) && f.length === 2 && f.every(stateIsText))
+    .slice(0, 2000);
+  return stateText(raw?.point) && files.length
+    ? { point: raw.point, files }
+    : null;
+};
+
+const stateMessages = (raw, fallbackAt, isNested = false) =>
   stateObjects(raw)
     .map((m) => {
       const role = m.role === "ai" ? "assistant" : m.role;
@@ -9495,6 +9531,22 @@ const stateMessages = (raw, fallbackAt) =>
       if (typeof m.reasoning === "string") out.reasoning = m.reasoning;
       if (Array.isArray(m.tools))
         out.tools = stateObjects(m.tools).map(stateToolLine);
+      if (typeof m.file === "string") out.file = m.file.slice(0, 1000);
+      const run = stateRun(m.run);
+      if (run) out.run = run;
+      const earlier =
+        isNested || !Array.isArray(m.earlier)
+          ? []
+          : stateMessages(m.earlier, fallbackAt, true);
+      if (earlier.length) out.earlier = earlier;
+      // It was still being written when the page went away.
+      if (m.live === true)
+        out.tools = [
+          ...(out.tools ?? []).map((step) =>
+            step.state === "running" ? { ...step, state: "stopped" } : step,
+          ),
+          { state: "note", title: "Interrupted" },
+        ];
       return out;
     })
     .filter(Boolean)
@@ -9659,6 +9711,8 @@ const stateSettings = (raw, defaults, isOld) => {
       statePolicies.includes(policy[key]) ? policy[key] : base,
     ]),
   );
+  // The limit v2 came with is too short for a whole file.
+  if (isOld && out.maxTokens === 2048) out.maxTokens = defaults.maxTokens;
   if (isOld && raw.toolPolicy === undefined)
     out.toolPolicy.write = raw.approval === false ? "auto" : "ask";
   return out;
@@ -9761,11 +9815,18 @@ const stateGuarded = ["rememberKey", "provider", "ollamaUrl", "models"];
 // Text that tells the model what to do, so a file never brings it in unasked.
 const stateExtras = ["rules", "agents", "prompts"];
 
-/** The entries of `theirs` that are not in `mine` word for word. */
-const stateNew = (theirs, mine) => {
-  const known = new Set(mine.map((v) => JSON.stringify(v)));
-  return theirs.filter((v) => {
-    const text = JSON.stringify(v);
+// "X (imported)" and "X (imported 2)" are what addExtras() made of an "X".
+const stateBaseName = (name) => name.replace(/ \(imported(?: \d+)?\)$/, "");
+
+/** The entries of `theirs`, cleaned, with content that is not in `mine`. */
+const stateNew = (key, theirs, mine) => {
+  const textOf = (v) =>
+    JSON.stringify(
+      typeof v === "string" ? v : { ...v, name: stateBaseName(v.name) },
+    );
+  const known = new Set(stateLists[key](mine).map(textOf));
+  return stateLists[key](theirs).filter((v) => {
+    const text = textOf(v);
     return !known.has(text) && known.add(text);
   });
 };
@@ -9820,7 +9881,7 @@ function importWorkspace(raw, current) {
   const extras = {};
   for (const [key, clean] of Object.entries(stateLists))
     if (stateExtras.includes(key))
-      extras[key] = stateNew(clean(file[key]), clean(current[key]));
+      extras[key] = stateNew(key, file[key], current[key]);
     else if (Array.isArray(file[key])) state[key] = clean(file[key]);
   extras.rules = extras.rules.filter((rule) => rule.trim());
   const sessions = stateSessionsOf(file);
@@ -9831,24 +9892,27 @@ function importWorkspace(raw, current) {
   return { state: stateConsistent(state), notes, extras };
 }
 
-/** Adds the extras of a workspace file; nothing is replaced or put to use. */
+/**
+ * Adds the extras of a workspace file that are not there yet; nothing is
+ * replaced or put to use.
+ */
 function addExtras(state, { rules, agents, prompts }) {
-  const add = (mine, theirs) => {
-    const list = [...mine];
+  const add = (key, theirs) => {
+    const list = [...state[key]];
     const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-    for (const item of theirs) {
+    for (const item of stateNew(key, theirs, list)) {
       let { name } = item;
       for (let n = 1; list.some((v) => same(v.name, name)); n++)
-        name = `${item.name} (imported${n > 1 ? ` ${n}` : ""})`;
+        name = `${stateBaseName(item.name)} (imported${n > 1 ? ` ${n}` : ""})`;
       list.push({ ...item, name });
     }
     return list;
   };
   return {
     ...state,
-    rules: [...state.rules, ...rules.filter((r) => !state.rules.includes(r))],
-    agents: add(state.agents, agents),
-    prompts: add(state.prompts, prompts),
+    rules: [...state.rules, ...stateNew("rules", rules, state.rules)],
+    agents: add("agents", agents),
+    prompts: add("prompts", prompts),
   };
 }
 
@@ -10528,6 +10592,8 @@ function decodeText(bytes) {
         timer: 0,
         dirty: false,
         readOnly: false,
+        mine: null, // does this tab hold the lock? null: not known
+        persistAsked: false,
       };
       const idbRequest = (request) =>
         new Promise((resolve, reject) => {
@@ -10545,7 +10611,16 @@ function decodeText(bytes) {
               setTimeout(() => reject(new Error("The store did not open.")), 4000),
             ),
           ]);
-          db.onversionchange = () => db.close();
+          db.onversionchange = () => {
+            // Another tab deletes everything, or has a newer version.
+            db.close();
+            store.readOnly = true;
+            storeProblem(
+              "ForgePilot was changed in another tab. Changes here are not saved.",
+              "Reload",
+              () => location.reload(),
+            );
+          };
           return db;
         } catch (_) {
           return null;
@@ -10553,13 +10628,15 @@ function decodeText(bytes) {
       }
       const idbGet = async (key) =>
         idbRequest(store.db.transaction("kv").objectStore("kv").get(key));
-      const idbPut = (key, value) =>
+      const idbWrite = (work) =>
         new Promise((resolve, reject) => {
           const tx = store.db.transaction("kv", "readwrite");
-          tx.objectStore("kv").put(value, key);
+          work(tx.objectStore("kv"));
           tx.oncomplete = () => resolve();
-          tx.onerror = tx.onabort = () => reject(tx.error);
+          // WebKit gives the transaction its error only after the request's.
+          tx.onerror = tx.onabort = ({ target }) => reject(target.error ?? tx.error);
         });
+      const idbPut = (key, value) => idbWrite((kv) => kv.put(value, key));
       const localGet = (key) => {
         try {
           return localStorage.getItem(key);
@@ -10650,6 +10727,8 @@ function decodeText(bytes) {
           const db = await openStore();
           if (!db) throw error;
           store.db = db;
+          // Another tab may have taken over, or deleted everything, meanwhile.
+          if (store.readOnly) throw error;
           await idbPut("state", text);
         }
         localSet(storeMarker, "idb");
@@ -10671,8 +10750,10 @@ function decodeText(bytes) {
               store.problem = null;
               render("busy");
             }
+            askToKeep();
             return;
           } catch (error) {
+            if (store.readOnly) return;
             problem = error;
             // Less history only helps when room is what is missing.
             if (!isQuota(error)) break;
@@ -10690,6 +10771,15 @@ function decodeText(bytes) {
         );
         store.problem.saving = true;
       }
+      /** Ask once that the browser keeps the work when space runs low. */
+      function askToKeep() {
+        // The page also saves by itself, before the person has done anything.
+        if (store.persistAsked || !navigator.userActivation?.hasBeenActive) return;
+        store.persistAsked = true;
+        // Safari and Chromium decide by themselves; Firefox would show a question.
+        if (!/AppleWebKit\//.test(navigator.userAgent)) return;
+        navigator.storage?.persist?.().catch(() => {});
+      }
       function save(now = false) {
         store.dirty = true;
         if (now) return writeStore();
@@ -10701,19 +10791,31 @@ function decodeText(bytes) {
       });
       on(window, "pagehide", () => writeStore());
 
+      /** Take the lock from the tab that has it, which stops saving for good. */
+      function takeStore() {
+        if (store.mine || !navigator.locks?.request) return Promise.resolve();
+        return new Promise((resolve) => {
+          const hold = () => {
+            store.mine = true;
+            resolve();
+            return new Promise(() => {});
+          };
+          navigator.locks
+            .request("forgepilot-local", { steal: true }, hold)
+            .catch(() => {
+              store.mine = false;
+              resolve();
+            });
+        });
+      }
       /** Two open tabs would overwrite each other's work, so only one saves. */
       function claimStore() {
         if (!navigator.locks?.request) return;
-        const hold = () => new Promise(() => {});
-        const take = () => {
-          navigator.locks
-            .request("forgepilot-local", { steal: true }, hold)
-            .catch(() => {});
-          location.reload();
-        };
+        const take = () => takeStore().then(() => location.reload());
         navigator.locks
           .request("forgepilot-local", { ifAvailable: true }, (lock) => {
-            if (lock) return hold();
+            store.mine = Boolean(lock);
+            if (lock) return new Promise(() => {});
             store.readOnly = true;
             storeProblem(
               "ForgePilot is open in another tab. Changes here are not saved.",
@@ -10723,6 +10825,7 @@ function decodeText(bytes) {
             return undefined;
           })
           .catch(() => {
+            store.mine = false;
             store.readOnly = true;
             storeProblem(
               "ForgePilot moved to another tab. Changes here are not saved.",
@@ -10731,6 +10834,18 @@ function decodeText(bytes) {
             );
           });
       }
+
+      /** Tabs tell each other when everything was deleted. */
+      const storeChannel =
+        typeof BroadcastChannel === "undefined"
+          ? null
+          : new BroadcastChannel("forgepilot-local");
+      if (storeChannel)
+        storeChannel.onmessage = ({ data }) => {
+          if (data !== "deleted") return;
+          store.readOnly = true;
+          location.reload();
+        };
 
       function setKey(value) {
         sessionKey = value.trim();
@@ -11014,7 +11129,8 @@ function decodeText(bytes) {
       function budgetForModel(id) {
         const known = modelInfo(id)?.context_length;
         const size = Math.min(known || Infinity, state.settings.contextSize);
-        const answer = Math.min(state.settings.maxTokens, size / 2);
+        const limit = answerLimit(state.settings.maxTokens, modelInfo(id));
+        const answer = Math.min(limit, size / 2);
         return Math.max(1000, Math.floor(size - answer - 500));
       }
       function networkProblem(provider, url) {
@@ -11047,7 +11163,10 @@ function decodeText(bytes) {
       /**
        * One request to a model. Resolves to { text, reasoning, toolCalls, usage,
        * cost, model, provider, finishReason, dropped }; throws an Error with a
-       * sentence for the person (and `partial` text when some had arrived).
+       * sentence for the person, `partial` text when some had arrived, `model` and
+       * `cost`. `costEstimated` marks a cost that the provider did not tell.
+       * However it ends, the cost goes into the totals (not without `record`) and to
+       * `chat`, the id of a chat: nobody else may add it there.
        */
       async function callModel({
         messages,
@@ -11059,6 +11178,7 @@ function decodeText(bytes) {
         onReasoning = () => {},
         maxTokens,
         record = true,
+        chat,
       }) {
         const provider = providerOf(choice);
         const model = modelFor(provider, wanted);
@@ -11074,11 +11194,8 @@ function decodeText(bytes) {
         const settings = maxTokens
           ? { ...state.settings, maxTokens }
           : state.settings;
-        const fitted = fitMessages(
-          messages,
-          budgetForModel(model) -
-            (tools?.length ? estimateTokens(JSON.stringify(tools)) : 0),
-        );
+        const toolTokens = tools?.length ? estimateTokens(JSON.stringify(tools)) : 0;
+        const fitted = fitMessages(messages, budgetForModel(model) - toolTokens);
         const body = buildRequest({
           provider,
           model,
@@ -11118,12 +11235,44 @@ function decodeText(bytes) {
             (provider === "openrouter" ? 120000 : 300000) * (body.stream ? 1 : 5),
           );
         };
+        const lost = (error) => {
+          if (isAbort(error) || error?.name === "SyntaxError") throw error;
+          throw new Error(
+            "The connection was lost while the answer arrived. Try again.",
+          );
+        };
         const started = performance.now();
         let result = null;
+        let sent = false; // a model may be at work, which has to be paid
+        /** Counts this request, once. */
+        const pay = () => {
+          const written = result
+            ? estimateTokens(
+                result.text +
+                  result.reasoning +
+                  (result.toolCalls || [])
+                    .map((call) => call.function.name + call.function.arguments)
+                    .join(""),
+              )
+            : 0;
+          let usage = result?.usage;
+          // An error in place of an answer is free.
+          if (!usage && (!sent || (result?.error && !written))) return { cost: 0 };
+          usage ||= {
+            prompt_tokens: messageTokens(fitted.messages) + toolTokens,
+            completion_tokens: written,
+            estimated: true,
+          };
+          const cost = provider === "openrouter" ? costOf(usage, info) : 0;
+          if (record) recordRun(model, provider, started, usage);
+          if (chat) agentUiAddCost(chat, cost);
+          return usage.estimated ? { cost, costEstimated: true } : { cost };
+        };
         try {
           let response;
           for (let attempt = 0; ; attempt += 1) {
             alive();
+            sent = !controller.signal.aborted;
             try {
               response = await fetch(url, {
                 method: "POST",
@@ -11135,9 +11284,11 @@ function decodeText(bytes) {
               });
             } catch (error) {
               if (isAbort(error)) throw error;
+              sent = false;
               throw new Error(networkProblem(provider, url));
             }
             if (response.ok) break;
+            sent = false;
             const text = await response.text().catch(() => "");
             if (!isRetryable(response.status) || attempt >= 2)
               throw new Error(describeHttpError(response.status, text, provider));
@@ -11160,7 +11311,7 @@ function decodeText(bytes) {
               result = parser.result;
             };
             for (;;) {
-              const { done, value } = await reader.read();
+              const { done, value } = await reader.read().catch(lost);
               alive();
               if (done) break;
               deliver(parser.push(decoder.decode(value, { stream: true })));
@@ -11168,7 +11319,7 @@ function decodeText(bytes) {
             deliver(parser.push(decoder.decode()));
             deliver(parser.end());
           } else {
-            result = parseCompletion(await response.json());
+            result = parseCompletion(await response.json().catch(lost));
             if (result.reasoning) onReasoning(result.reasoning);
             if (result.text) onText(result.text);
           }
@@ -11178,11 +11329,10 @@ function decodeText(bytes) {
             ? new Error("The model stopped answering. Try again.")
             : error;
           failure.partial = result?.text || "";
-          throw failure;
+          throw Object.assign(failure, { model }, pay());
         } finally {
           clearTimeout(idle);
           signal?.removeEventListener("abort", stop);
-          if (result && record) recordRun(model, provider, started, result.usage);
         }
         return {
           text: result.text,
@@ -11190,7 +11340,7 @@ function decodeText(bytes) {
           toolCalls: result.toolCalls,
           usage: result.usage,
           finishReason: result.finishReason,
-          cost: provider === "openrouter" ? costOf(result.usage, info) : 0,
+          ...pay(),
           model,
           provider,
           dropped: fitted.dropped,
@@ -11202,7 +11352,7 @@ function decodeText(bytes) {
         const count = (value) => (Number.isFinite(value) ? tokenText(value) : "?");
         const entry = {
           title: model,
-          meta: `${seconds}s, ${count(usage?.prompt_tokens)} in, ${count(usage?.completion_tokens)} out, ${provider === "openrouter" ? money(cost) : "local"}`,
+          meta: `${seconds}s, ${usage?.estimated ? "about " : ""}${count(usage?.prompt_tokens)} in, ${count(usage?.completion_tokens)} out, ${provider === "openrouter" ? money(cost) : "local"}`,
           body: new Date().toLocaleString(),
           cost,
         };
@@ -11216,7 +11366,7 @@ function decodeText(bytes) {
         const agent = activeAgent();
         const paths = Object.keys(state.files);
         const jobs = {
-          chat: "Answer questions and discuss code. When you suggest a change to a file, put it in a fenced code block whose info string is the language and the file path, like ```js src/app.js, so it can be applied with one tap.",
+          chat: "Answer questions and discuss code. When you suggest a change to a file, put it in a fenced code block whose info string is the language and the file path, like ```js src/app.js. Such a block replaces the whole file with one tap, so it must hold the COMPLETE new text of that file, with nothing left out or shortened. Show a part of a file in a block without a path.",
           plan: "You are planning. Read the project with your tools, change nothing, and finish with a numbered plan that names the files to touch and how to check the result.",
           edit: "Rewrite one file. Reply with the COMPLETE new text of that file in a single fenced code block and nothing else.",
           agent:
@@ -11317,6 +11467,23 @@ function decodeText(bytes) {
         }
       }
 
+      /** Change the messages of one chat, and add what they cost. */
+      function chatMessages(id, change, { cost = 0, at } = {}) {
+        chatChange(id, (all) => ({
+          ...all,
+          sessions: all.sessions.map((session) =>
+            session.id === id
+              ? {
+                  ...session,
+                  messages: change(session.messages),
+                  cost: session.cost + cost,
+                  updatedAt: at ?? session.updatedAt,
+                }
+              : session,
+          ),
+        }));
+      }
+
       /* ---------- the panel ---------- */
       function openAssistant(open = true) {
         const panel = $("#assistantPanel");
@@ -11414,10 +11581,11 @@ function decodeText(bytes) {
           else box.insertBefore(node, at);
       }
       /** Draw Markdown again, but only from the first block that is different. */
-      function chatMarkdown(box, text) {
+      function chatMarkdown(box, text, live) {
         const next = document.createElement("div");
         next.innerHTML = renderMarkdown(text, {
           actions: true,
+          live,
           highlight: highlightCode,
         });
         const old = [...box.childNodes];
@@ -11500,7 +11668,7 @@ function decodeText(bytes) {
             notes,
             list.filter((step) => !chatIsStep(step)).map(chatStepNode),
           );
-          if (content || !waiting) chatMarkdown(body, content);
+          if (content || !waiting) chatMarkdown(body, content, waiting);
           else
             body.replaceChildren(
               make(
@@ -11578,12 +11746,21 @@ function decodeText(bytes) {
       }
 
       /* ---------- notices: shown, never sent, gone after a reload ---------- */
-      const chatNotices = new Map(); // chat id -> [{ after, node, error }]
+      const chatNotices = new Map(); // chat id -> [{ after, node, attempt }]
+      /** What is drawn as a message; one that is being written is drawn by itself. */
       const chatVisible = (session) =>
         (session?.messages || []).filter(
-          ({ role }) => role === "user" || role === "assistant",
+          ({ role, live }) => !live && (role === "user" || role === "assistant"),
         );
-      function chatNotice(id, text, { buttons = [], error = false } = {}) {
+      /**
+       * `after`: the message it goes under, else the newest. `attempt`: it is about an
+       * answer, and goes away when that is asked for again.
+       */
+      function chatNotice(
+        id,
+        text,
+        { buttons = [], error = false, attempt = error, after } = {},
+      ) {
         const node = make(
           "div",
           {
@@ -11607,8 +11784,11 @@ function decodeText(bytes) {
               ),
             ),
           );
-        const after = chatVisible(chatSession(id)).at(-1) ?? null;
-        const list = [...(chatNotices.get(id) || []), { after, node, error }];
+        const place = after ?? chatVisible(chatSession(id)).at(-1) ?? null;
+        const list = [
+          ...(chatNotices.get(id) || []),
+          { after: place, node, attempt },
+        ];
         chatNotices.set(id, list.slice(-20));
         render("chat");
       }
@@ -11622,14 +11802,103 @@ function decodeText(bytes) {
         chatNotice(chatRunning ?? state.sessionId, text, { buttons });
       }
 
-      /** Errors belong to an answer that is being asked for again. */
-      function chatForgetErrors(id) {
+      function chatForgetAttempt(id) {
         const list = chatNotices.get(id) || [];
         chatNotices.set(
           id,
-          list.filter((notice) => !notice.error),
+          list.filter((notice) => !notice.attempt),
         );
       }
+
+      /* ---------- answers that did not make it ----------
+         While an answer is written, a copy of it is in the chat, marked `live`, with
+         the messages it is to replace as `earlier`. After a reload it is no longer
+         live, but says "Interrupted" (see stateMessages). */
+      /**
+       * Put the `earlier` messages of `message` back in its place. When it answered a
+       * changed message, that one makes room too. Answers what a notice can offer:
+       * retry() asks once more, keep() takes `part`, what had arrived, after all.
+       */
+      function chatGiveBack(id, message, part) {
+        const { earlier } = message;
+        let sent = null;
+        chatMessages(id, (all) => {
+          const at = all.indexOf(message);
+          if (earlier[0].role === "user") sent = all[at - 1] ?? null;
+          return all.toSpliced(sent ? at - 1 : at, sent ? 2 : 1, ...earlier);
+        });
+        const keep = () => {
+          chatMessages(id, (all) => {
+            const at = all.indexOf(earlier[0]);
+            return at < 0 ? all : all.toSpliced(at, earlier.length, part);
+          });
+          chatForgetAttempt(id);
+          const move = (notice) =>
+            notice.after === earlier.at(-1) ? { ...notice, after: part } : notice;
+          chatNotices.set(id, chatNotices.get(id).map(move));
+          render("chat", "side");
+        };
+        return {
+          retry: sent
+            ? (options) => chatResend(sent, earlier[0], options)
+            : chatRetry,
+          keep: part && keep,
+        };
+      }
+      const chatKeepButton = (keep) =>
+        keep ? [{ label: "Keep this instead", run: keep }] : [];
+      /** The start of an answer that made way, so that "this" means something. */
+      function chatQuote({ content }) {
+        const text = content.trim().replace(/\s+/g, " ");
+        if (!text) return "";
+        return `\nWhat had arrived: "${text.slice(0, 120)}${text.length > 120 ? "…" : ""}"`;
+      }
+      /** After a reload: say what was interrupted, and give back what it replaced. */
+      function chatRecover() {
+        for (const { id, messages } of state.sessions)
+          for (const message of messages) {
+            const { earlier, ...part } = message;
+            let after = message;
+            if (earlier) {
+              const hasPart = part.content || part.tools?.some(chatIsStep);
+              if (earlier[0].role === "user" && hasPart) {
+                after = part;
+                chatMessages(id, (all) => all.with(all.indexOf(message), part));
+              } else {
+                after = earlier.at(-1);
+                const isEdit = earlier[0].role === "user";
+                const { retry, keep } = chatGiveBack(id, message, hasPart && part);
+                chatNotice(
+                  id,
+                  isEdit
+                    ? "Your changed message was interrupted before an answer came, so the messages you had are back."
+                    : `The new answer was interrupted, so the earlier one is back.${chatQuote(part)}`,
+                  {
+                    after,
+                    attempt: true,
+                    buttons: [
+                      { label: "Try again", run: () => retry() },
+                      ...chatKeepButton(keep),
+                    ],
+                  },
+                );
+              }
+            }
+            if (message.run && changesLeft(message.run).length)
+              agentUiTellChanges(id, message.run, after);
+          }
+      }
+      when("boot", chatRecover);
+      // The page can be closed for good from here on.
+      const chatKeepLive = () => {
+        if (!chatLive) return;
+        chatLive.keep();
+        save(true);
+      };
+      on(document, "visibilitychange", () => {
+        if (document.visibilityState === "hidden") chatKeepLive();
+      });
+      on(window, "pagehide", chatKeepLive);
 
       /* ---------- the reply that is being written ---------- */
       let chatLive = null;
@@ -11640,7 +11909,9 @@ function decodeText(bytes) {
        * Show a reply while it arrives. It belongs to the chat that is open now (or
        * `chat`, an id), and is saved there by finish() or fail(), wherever the person
        * is by then.
-       * `previous`: messages this reply replaces; they come back if nothing arrives.
+       * `previous`: messages this reply replaces; they come back if it fails or is
+       * stopped. When they start with a message of the person, which was changed,
+       * they come back only if nothing arrived.
        */
       function startReply({ model = "", previous = [], chat } = {}) {
         chatLive?.finish({ stopped: true });
@@ -11650,9 +11921,42 @@ function decodeText(bytes) {
         let text = "";
         let reasoning = "";
         let tools = [];
+        let ran = null; // what an agent changed, for Undo after a reload
         let done = false;
         let waiting = false;
         let slow = 0;
+        let keeping = 0;
+
+        const made = (content, steps, { cost, model: used = model } = {}) => {
+          const message = { role: "assistant", content, at: Date.now() };
+          if (used) message.model = used;
+          if (cost) message.cost = cost;
+          if (reasoning) message.reasoning = reasoning;
+          if (steps.length) message.tools = steps;
+          return message;
+        };
+        const isLive = ({ live }) => live;
+        /** Put `messages` in the place of the copy that is being written. */
+        const put = (messages, more) =>
+          chatMessages(
+            sessionId,
+            (all) => {
+              const at = all.findIndex(isLive);
+              const next =
+                at < 0 ? [...all, ...messages] : all.toSpliced(at, 1, ...messages);
+              return next.slice(-200);
+            },
+            more,
+          );
+        const keep = () => {
+          clearTimeout(keeping);
+          keeping = 0;
+          if (done) return;
+          const copy = { ...made(text, tools), live: true };
+          if (previous.length) copy.earlier = previous;
+          if (ran) copy.run = ran;
+          put([copy]);
+        };
 
         const draw = () => {
           const started = performance.now();
@@ -11671,9 +11975,18 @@ function decodeText(bytes) {
           if (slow > 10) setTimeout(run, slow * 4);
           else requestAnimationFrame(run);
         };
-        const settle = (content, extra, mark) => {
+        const touched = () => {
+          keeping ||= setTimeout(keep, 2000);
+          drawSoon();
+        };
+        const close = () => {
           done = true;
+          clearTimeout(keeping);
           if (chatLive === reply) chatLive = null;
+        };
+        /** `mark`: why the answer is not whole. Answers what a notice can offer. */
+        const settle = (content, extra, mark) => {
+          close();
           const steps = [
             ...tools.map((step) =>
               step.state === "running" ? { ...step, state: "stopped" } : step,
@@ -11681,26 +11994,22 @@ function decodeText(bytes) {
             ...(mark ? [{ state: "note", title: mark }] : []),
           ];
           const isEmpty = !content && !tools.length;
-          if (isEmpty && reply.previous.length)
-            chatChange(sessionId, (all) => ({
-              ...all,
-              sessions: all.sessions.map((session) =>
-                session.id === sessionId
-                  ? { ...session, messages: [...session.messages, ...reply.previous] }
-                  : session,
-              ),
-            }));
-          else if (!isEmpty || extra.stopped) {
-            const message = { role: "assistant", content };
-            if (extra.model) message.model = extra.model;
-            if (extra.cost) message.cost = extra.cost;
-            if (reasoning) message.reasoning = reasoning;
-            if (steps.length) message.tools = steps;
-            chatChange(sessionId, (all) => appendMessage(all, message));
-            const saved = chatSession(sessionId)?.messages.at(-1);
-            if (saved && view.think.open)
-              chatMessageNode(saved).querySelector(".chat-think").open = true;
-          }
+          const message = made(content, steps, extra);
+          const all = (
+            chatSession(sessionId) ??
+            (chatRemoved?.session.id === sessionId ? chatRemoved.session : null)
+          )?.messages;
+          const copy = all?.find(isLive);
+          const isEdit = copy?.earlier?.[0].role === "user";
+          const more = { cost: extra.counted ? 0 : extra.cost, at: message.at };
+          let offer = { retry: chatRetry, keep: null, isBack: false };
+          if (copy?.earlier && (isEmpty || (mark && !isEdit))) {
+            offer = chatGiveBack(sessionId, copy, isEmpty ? null : message);
+            Object.assign(offer, { isBack: true, isEdit, message });
+            chatMessages(sessionId, (messages) => messages, more);
+          } else put(isEmpty && !extra.stopped ? [] : [message], more);
+          if (view.think.open)
+            chatMessageNode(message).querySelector(".chat-think").open = true;
           render("chat", "side");
           const session = chatSession(sessionId);
           if (session && state.sessionId !== sessionId)
@@ -11708,6 +12017,7 @@ function decodeText(bytes) {
               action: "Open",
               run: () => openChat(sessionId),
             });
+          return offer;
         };
 
         /** Use the caller's list of steps, but keep the notes. */
@@ -11725,15 +12035,21 @@ function decodeText(bytes) {
           previous,
           node: view.node,
           draw,
+          keep,
           text(delta) {
             if (done || !delta) return;
             text += delta;
-            drawSoon();
+            touched();
           },
           reasoning(delta) {
             if (done || !delta) return;
             reasoning += delta;
-            drawSoon();
+            touched();
+          },
+          /** The files an agent changed so far: saved at once, with those files. */
+          changed(run) {
+            ran = run;
+            keep();
           },
           tool({ id, title, state: progress = "running", detail }) {
             if (done) return;
@@ -11745,36 +12061,88 @@ function decodeText(bytes) {
               step.detail = long.length > 4000 ? `${long.slice(0, 4000)}…` : long;
             if (old && chatStepNode(old).open) chatStepNode(step).open = true;
             tools = old ? tools.with(at, step) : [...tools, step];
-            drawSoon();
+            touched();
           },
           note(words) {
             if (done) return;
             tools = [...tools, { state: "note", title: String(words) }];
-            drawSoon();
+            touched();
           },
-          finish({ text: final, cost, model: used, stopped, tools: list } = {}) {
+          /** `counted`: callModel has already added the cost to the chat. */
+          finish({
+            text: final,
+            cost,
+            counted,
+            model: used,
+            stopped,
+            tools: list,
+          } = {}) {
             if (done) return;
             take(list);
-            const extra = { cost, model: used || model, stopped };
-            settle(final || text, extra, stopped && "Stopped");
+            const extra = { cost, counted, model: used || model, stopped };
+            const { isBack, isEdit, retry, keep, message } = settle(
+              final || text,
+              extra,
+              stopped && "Stopped",
+            );
             chatSay(stopped ? "Stopped" : "The answer is ready");
+            if (!stopped || !isBack || (!isEdit && !keep)) return;
+            chatNotice(
+              sessionId,
+              isEdit
+                ? "Stopped before an answer came, so the messages you had are back."
+                : `The new answer was stopped, so the earlier one is back.${chatQuote(message)}`,
+              {
+                attempt: true,
+                buttons: isEdit
+                  ? [{ label: "Try again", run: () => retry() }]
+                  : chatKeepButton(keep),
+              },
+            );
           },
-          /** What had arrived is kept; `buttons` go next to Try again. */
+          /**
+           * What had arrived is kept, or offered where an earlier answer comes back.
+           * `buttons` go next to Try again; their run gets retry(options).
+           */
           fail(
-            message,
+            words,
             partial,
-            { cost, model: used, tools: list, buttons = [] } = {},
+            { cost, counted, model: used, tools: list, buttons = [] } = {},
           ) {
             if (done) return;
             take(list);
-            settle(partial || text, { cost, model: used || model }, "Cut off");
-            chatNotice(sessionId, message, {
+            const extra = { cost, counted, model: used || model };
+            const { retry, keep, isEdit, message } = settle(
+              partial || text,
+              extra,
+              "Cut off",
+            );
+            let back = "";
+            if (keep) back = `\nThe earlier answer is back.${chatQuote(message)}`;
+            else if (isEdit)
+              back =
+                "\nThe messages you had are back. Try again sends the changed one.";
+            chatNotice(sessionId, words + back, {
               error: true,
-              buttons: [{ label: "Try again", run: chatRetry }, ...buttons],
+              buttons: [
+                { label: "Try again", run: () => retry() },
+                ...chatKeepButton(keep),
+                ...buttons.map(({ label, run }) => ({
+                  label,
+                  run: () => run(retry),
+                })),
+              ],
             });
             chatSay("");
           },
+          /** Leave without a trace: another reply takes over, `previous` too. */
+          drop() {
+            if (done) return;
+            close();
+            put([]);
+          },
         };
+        keep();
         chatLive = reply;
         chatStick = true;
         chatSay("Writing an answer");
@@ -11894,9 +12262,38 @@ function decodeText(bytes) {
             });
         } else if (action === "apply") {
           const path = normalizePath(block.dataset.file) ?? (await chatAskFile());
-          if (path)
+          if (!path) return;
+          const answer = await chatAskPart(path, code);
+          if (answer === "review")
             await proposeChange({ path, content: code, label: "From the chat" });
+          else if (answer === "whole") {
+            // Arena and Research have answers that the chat does not know.
+            const about = button.closest("#messages")
+              ? "with your change"
+              : `with this change:\n\n${changesBlock(path, code)}\n\nPut it`;
+            sendPrompt(
+              `Give me the complete new text of ${path} ${about} in one code block that names the file. Leave nothing out.`,
+              { mode: "chat", items: [{ kind: "file", id: path }], images: [] },
+            );
+          }
         }
+      }
+      /** Models show a part of a file and name it: "review", "whole" or null. */
+      async function chatAskPart(path, code) {
+        const before = changesNow(path);
+        if (before === null) return "review";
+        const total = changesLines(before).length;
+        const { removed } = diffStat(before, changesFit(code, before));
+        if (total < 10 || removed <= total * 0.4) return "review";
+        return ask({
+          title: "This looks like a part of the file",
+          body: `${approvalName(path)} has ${total} lines, and this code would take the place of ${removed} of them.`,
+          buttons: [
+            { label: "Cancel", value: null },
+            { label: "Review anyway", value: "review" },
+            { label: "Ask for the whole file", value: "whole", kind: "primary" },
+          ],
+        });
       }
       function chatBranch(message) {
         const { title, messages } = currentSession(state);
@@ -12052,6 +12449,7 @@ function decodeText(bytes) {
           model,
           extra = [],
           replaces,
+          file,
         } = {},
       ) {
         const again = regenerate
@@ -12063,8 +12461,17 @@ function decodeText(bytes) {
         const chips = [...extra, ...(items || state.ctx)].map(chatToken);
         const pictures = (images || chatImages).slice(0, 6);
         if (!again && !text.trim() && !chips.length && !pictures.length) return null;
-        if (mode === "edit" && !Object.hasOwn(state.files, state.active)) {
-          toast("Open a file first, then say what to change in it.");
+        // An earlier message is about the file it was sent for, not the open one.
+        const about = again ?? (replaces?.mode === "edit" ? replaces : null);
+        const named = file ?? about?.file;
+        const path = named ?? state.active;
+        if (mode === "edit" && !Object.hasOwn(state.files, path)) {
+          toast(
+            named
+              ? `${approvalName(named)} is no longer in this project. Open the file to change, and send a new message.`
+              : "Open a file first, then say what to change in it.",
+            { long: Boolean(named) },
+          );
           return null;
         }
         if (chatOverBudget()) return null;
@@ -12072,7 +12479,7 @@ function decodeText(bytes) {
         if (!task) return null;
         openAssistant(true);
         return chatRun(task, {
-          ...{ text, mode, chips, pictures, model, again, replaces },
+          ...{ text, mode, chips, pictures, model, again, replaces, path },
           clearChips: !again && !items,
           clearImages: !again && !images,
         });
@@ -12084,17 +12491,28 @@ function decodeText(bytes) {
         await run;
         return true;
       }
-      const chatRetry = () => chatStart("", { regenerate: true });
+      const chatRetry = (options) => chatStart("", { ...options, regenerate: true });
+      /** Send a changed message again, in the place of the one that is back. */
+      const chatResend = (message, replaces, options) =>
+        chatStart(message.content, {
+          mode: message.mode,
+          items: message.ctx || [],
+          images: message.images || [],
+          file: message.file,
+          replaces,
+          ...options,
+        });
 
       // Selected text is gone when a message is tried again, so it is remembered.
       const chatSelections = new WeakMap();
       /** Everything up to the first await happens at once, before the box is emptied. */
       async function chatRun(task, options) {
-        const { text, mode, chips, pictures, model, again, replaces } = options;
+        const { text, mode, chips, pictures, model, again, replaces, path } = options;
         const provider = chatProvider();
+        const { sessions } = state;
+        let previous = [];
         try {
           let message = again;
-          let previous = [];
           let unknown = [];
           const { messages = [] } = currentSession(state) || {};
           if (again) {
@@ -12102,8 +12520,11 @@ function decodeText(bytes) {
             previous = messages.slice(end);
             state = truncateFrom(state, end);
           } else {
-            if (messages.includes(replaces))
-              state = truncateFrom(state, messages.indexOf(replaces));
+            if (messages.includes(replaces)) {
+              const at = messages.indexOf(replaces);
+              previous = messages.slice(at);
+              state = truncateFrom(state, at);
+            }
             const mentions = chatMentions(text, chips);
             unknown = mentions.unknown;
             message = {
@@ -12111,6 +12532,7 @@ function decodeText(bytes) {
               content: text.trim() ? text : "Please look at what I attached.",
               mode, // for Try again and Edit
             };
+            if (mode === "edit") message.file = path;
             if (mentions.ctx.length) message.ctx = mentions.ctx;
             if (pictures.length) message.images = pictures;
             state = appendMessage(state, message);
@@ -12121,7 +12543,7 @@ function decodeText(bytes) {
           }
           save();
           chatRunning = state.sessionId;
-          chatForgetErrors(chatRunning);
+          chatForgetAttempt(chatRunning);
           const context = chatContext(
             message.ctx || [],
             chatSelections.get(message) ?? "",
@@ -12153,8 +12575,8 @@ function decodeText(bytes) {
             await runAgentTask({ content, reply, task, provider, mode });
           else if (mode === "edit") {
             const selection = currentSelection();
-            await editFileWithAI(state.active, content, {
-              selection: selection?.path === state.active ? selection : null,
+            await editFileWithAI(path, content, {
+              selection: selection?.path === path ? selection : null,
               provider,
               reply,
               task,
@@ -12174,7 +12596,10 @@ function decodeText(bytes) {
         } catch (error) {
           if (isAbort(error)) chatLive?.finish({ stopped: true });
           else if (chatLive) chatLive.fail(error.message);
-          else toast(`This was not sent. ${error.message}`, { long: true });
+          else {
+            if (previous.length) state = { ...state, sessions };
+            toast(`This was not sent. ${error.message}`, { long: true });
+          }
         } finally {
           chatLive?.finish({ stopped: task.signal.aborted });
           chatRunning = null;
@@ -12192,10 +12617,13 @@ function decodeText(bytes) {
             signal: task.signal,
             onText: reply.text,
             onReasoning: reply.reasoning,
+            chat: reply.sessionId,
           });
         } catch (error) {
-          if (isAbort(error))
-            return reply.finish({ text: error.partial, stopped: true });
+          if (isAbort(error)) {
+            const { partial: text, cost } = error;
+            return reply.finish({ text, cost, counted: true, stopped: true });
+          }
           return chatFailed({ messages, reply, task, provider, model, error });
         }
         if (result.dropped)
@@ -12208,38 +12636,38 @@ function decodeText(bytes) {
           return reply.fail(
             "The model sent an empty answer. Try again, or pick another model.",
           );
-        return reply.finish(result);
+        return reply.finish({ ...result, counted: true });
       }
       /** An answer failed: say why, and use or offer the fallback model. */
       function chatFailed({ messages, reply, task, provider, model, error }) {
         const used = modelFor(provider, model);
         const other = modelFor(provider, state.fallbackModel);
         const noKey = providerOf(provider) === "openrouter" && !sessionKey;
+        const paid = { cost: error.cost, counted: true };
         if (!used || noKey)
           return reply.fail(error.message, error.partial, {
             buttons: [{ label: "Open Models", run: () => chatLeave("models") }],
           });
         const choice = state.settings.fallback;
         if (choice === "stop" || model || !other || other === used)
-          return reply.fail(error.message, error.partial);
+          return reply.fail(error.message, error.partial, paid);
         if (choice === "ask")
           return reply.fail(error.message, error.partial, {
+            ...paid,
             buttons: [
               {
                 label: `Try ${other}`,
-                run: () =>
-                  chatStart("", {
-                    regenerate: true,
-                    mode: "chat",
-                    model: state.fallbackModel,
-                  }),
+                run: (retry) => retry({ mode: "chat", model: state.fallbackModel }),
               },
             ],
           });
-        // The earlier answer comes back only when the fallback fails too.
-        const previous = error.partial ? [] : reply.previous;
-        reply.previous = [];
-        reply.finish({ text: error.partial, stopped: Boolean(error.partial) });
+        // The earlier messages come back only when the fallback fails too.
+        const { previous } = reply;
+        if (previous.length) reply.drop();
+        else {
+          const { partial: text } = error;
+          reply.finish({ ...paid, text, stopped: Boolean(text) });
+        }
         chatNotice(
           reply.sessionId,
           `${used} did not work: ${error.message} Trying ${other} instead.`,
@@ -12276,12 +12704,12 @@ function decodeText(bytes) {
             ],
             provider: chatProvider(),
             signal: task.signal,
+            chat: session.id,
           });
           if (!result.text.trim()) throw new Error("The model sent no summary.");
           chatAddSession(
             {
               title: session.title,
-              cost: result.cost || 0,
               messages: [
                 {
                   role: "user",
@@ -13012,7 +13440,7 @@ function decodeText(bytes) {
         openAssistant(true);
       }
       /** Add a chat that already has messages, and open it unless told not to. */
-      function chatAddSession({ title, messages, cost = 0 }, open = true) {
+      function chatAddSession({ title, messages }, open = true) {
         const before = state.sessionId;
         state = newSession({ ...state, sessionId: null });
         const id = state.sessionId;
@@ -13020,7 +13448,7 @@ function decodeText(bytes) {
           ...state,
           sessionId: open ? id : before,
           sessions: state.sessions.map((session) =>
-            session.id === id ? { ...session, title, messages, cost } : session,
+            session.id === id ? { ...session, title, messages } : session,
           ),
         };
         save();
@@ -13319,14 +13747,10 @@ function decodeText(bytes) {
 
       const agentUiAsked = (session) =>
         session?.messages.findLast((message) => message.role === "user")?.content;
-      /** For money spent without an answer that is kept. */
+      /** For money spent by a chat; the message it was for only shows it. */
       function agentUiAddCost(id, cost) {
         if (!cost) return;
-        const sessions = state.sessions.map((session) =>
-          session.id === id ? { ...session, cost: session.cost + cost } : session,
-        );
-        state = { ...state, sessions };
-        save();
+        chatMessages(id, (messages) => messages, { cost });
         render("side");
       }
 
@@ -13443,8 +13867,9 @@ function decodeText(bytes) {
         return approvalName(Object.hasOwn(titles, name) ? titles[name] : name);
       }
 
-      function agentUiEnding({ reason, text, steps }) {
+      function agentUiEnding({ reason, text, steps }, canRaise) {
         const endings = {
+          cut: `The answer reached the length limit before it was complete, so this step was not done.${canRaise ? "" : " This model cannot write longer answers. Ask for smaller steps, or pick another model."}`,
           limit: `It stopped after ${plural(steps, "step")}, the limit in Settings. Ask it to continue to go on.`,
           budget:
             "It stopped because this chat reached your spend limit. You can raise it in Settings.",
@@ -13459,6 +13884,26 @@ function decodeText(bytes) {
       const agentUiFileList = (paths) =>
         paths.slice(0, 3).map(approvalName).join(", ") +
         (paths.length > 3 ? ` and ${paths.length - 3} more` : "");
+
+      /**
+       * Says which files a run changed, with Undo. `run`: the restore point, and
+       * [path, mark of what the run left there] for each file.
+       */
+      function agentUiTellChanges(id, run, after) {
+        const paths = run.files.map(([path]) => path).sort();
+        chatNotice(
+          id,
+          `Changed ${plural(paths.length, "file")}: ${agentUiFileList(paths)}`,
+          {
+            after,
+            buttons: [{ label: "Review", run: () => changesShow(run.point) }],
+          },
+        );
+        chatNotice(id, "Not what you wanted? Put the files back as they were.", {
+          after,
+          buttons: [{ label: "Undo", run: () => changesUndoRun(run) }],
+        });
+      }
 
       /**
        * Runs the agent (or the planner, which can only read) for the chat's last
@@ -13492,7 +13937,10 @@ function decodeText(bytes) {
 
         let cost = 0;
         let model = modelFor(provider);
+        let asking = null; // the request that is on its way
         let point = null; // the restore point made before the first change
+        let start = null; // the files at that point
+        const marks = new Map(); // path -> mark of what this run left there
         let step = 0;
         let said = "";
         let shortened = false;
@@ -13523,17 +13971,22 @@ function decodeText(bytes) {
           maxSteps: state.settings.maxSteps,
           budget: () => {
             const limit = state.settings.spendLimit;
-            return !limit || (agentUiSession(reply)?.cost ?? 0) + cost < limit;
+            return !limit || (agentUiSession(reply)?.cost ?? 0) < limit;
           },
           call: async ({ messages, tools, onDelta }) => {
-            const answer = await callModel({
+            asking = callModel({
               messages,
               tools,
               provider,
               signal,
               onText: onDelta,
               onReasoning: (delta) => reply.reasoning(delta),
+              chat: session?.id,
+            }).catch((error) => {
+              cost += error.cost || 0;
+              throw error;
             });
+            const answer = await asking;
             cost += answer.cost;
             model = answer.model;
             if (answer.dropped && !shortened) {
@@ -13562,14 +14015,20 @@ function decodeText(bytes) {
               if (!point) {
                 snapshot(label);
                 point = state.checkpoints.at(-1)?.id;
+                start = state.files;
               }
-              if (tool !== "rename_file") {
-                setFiles(next);
-                return;
+              for (const path of paths) {
+                // Not as this run left it: the person was here, so Undo has to ask.
+                const known = marks.get(path) ?? changesMark(path, start);
+                const isOurs = known === changesMark(path);
+                marks.set(path, isOurs ? changesMark(path, next) : "edited");
               }
-              const [from, to] = paths;
-              const active = state.active === from ? to : state.active;
-              wsKeepPreview(from, to, () => setFiles(next, { active }));
+              if (tool === "rename_file") {
+                const [from, to] = paths;
+                const active = state.active === from ? to : state.active;
+                wsKeepPreview(from, to, () => setFiles(next, { active }));
+              } else setFiles(next);
+              reply.changed({ point, files: [...marks] });
             },
             runCode,
             checkFile,
@@ -13604,32 +14063,49 @@ function decodeText(bytes) {
         });
 
         const { reason, changed, error } = result;
+        // Stop does not wait for the request, but what it cost comes with its end.
+        if (reason === "stopped") await asking?.catch(() => {});
+        const more = changesMoreRoom(model);
         const tools = [...lines.values()].map((line) => ({
           ...line,
           detail: line.detail.slice(0, 300),
         }));
-        cost = Number(cost.toFixed(10));
-        if (reason === "error") {
-          agentUiAddCost(session?.id, cost);
-          reply.fail(error.message, said);
-        } else
+        const paid = { cost: Number(cost.toFixed(10)), counted: true };
+        if (reason === "error") reply.fail(error.message, said, { ...paid, model });
+        else
           reply.finish({
-            text: reason === "stopped" ? said : agentUiEnding(result),
-            cost,
+            ...paid,
+            text: reason === "stopped" ? said : agentUiEnding(result, more),
             model,
             stopped: reason === "stopped",
             tools,
           });
-        if (changed.length) {
-          addNotice(
-            `Changed ${plural(changed.length, "file")}: ${agentUiFileList(changed)}`,
-            { action: "Review", run: () => changesShow(point) },
-          );
-          addNotice("Not what you wanted? Put the files back as they were.", {
-            action: "Undo",
-            run: () => changesRestore(point),
+        if (changed.length)
+          agentUiTellChanges(reply.sessionId, {
+            point,
+            files: [...marks].filter(([path]) => changed.includes(path)),
           });
-        }
+        if (reason === "cut" && more)
+          chatNotice(
+            reply.sessionId,
+            "A longer limit lets it finish what it was writing.",
+            {
+              attempt: true,
+              buttons: [
+                {
+                  label: "Raise the limit and go on",
+                  run: () =>
+                    changesRaise(() =>
+                      sendPrompt("Go on where you stopped.", {
+                        mode,
+                        items: [],
+                        images: [],
+                      }),
+                    ),
+                },
+              ],
+            },
+          );
         buzz(15);
         return { reason, changed };
       }
@@ -14308,6 +14784,62 @@ function decodeText(bytes) {
         buzz(12);
         toast("The files are back as they were.");
       }
+      /** What a file holds, in short: enough to see that it is another text. */
+      function changesMark(path, files) {
+        const text = changesNow(path, files);
+        if (text === null) return "none";
+        let hash = 0;
+        for (let i = 0; i < text.length; i += 1)
+          hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;
+        return `${text.length}:${hash}`;
+      }
+      /** The files of an agent run (see agentUiTellChanges) that can be put back. */
+      function changesLeft({ point, files }) {
+        const then = checkpointFiles(state, point);
+        if (!then) return [];
+        return files.filter(([path]) => changesNow(path) !== changesNow(path, then));
+      }
+      /** Puts back only what an agent run changed. */
+      async function changesUndoRun(run) {
+        const then = checkpointFiles(state, run.point);
+        if (!then) {
+          toast("That restore point is no longer kept.");
+          return;
+        }
+        let back = changesLeft(run);
+        const edited = back.filter(([path, mark]) => changesMark(path) !== mark);
+        if (edited.length) {
+          const names = edited.map(([path]) => approvalName(path)).join(", ");
+          const answer = await ask({
+            title: "These files were changed since",
+            body: `${names}\n\nPutting them back also takes away what was changed after the agent, or in between.`,
+            buttons: [
+              { label: "Cancel", value: null },
+              edited.length < back.length && {
+                label: "Leave my changes",
+                value: "leave",
+              },
+              { label: "Put back", value: "all", kind: "primary danger" },
+            ].filter(Boolean),
+          });
+          if (!answer) return;
+          if (answer === "leave")
+            back = back.filter((file) => !edited.includes(file));
+        }
+        if (!back.length) {
+          toast("The files are already as they were.");
+          return;
+        }
+        snapshot("Before undo");
+        const next = back.reduce((all, [path]) => {
+          const text = changesNow(path, then);
+          return text === null ? withoutFile(all, path) : withFile(all, path, text);
+        }, state.files);
+        setFiles(next);
+        render("changes");
+        buzz(12);
+        toast("The files are back as they were.");
+      }
       async function changesAskRestore(id) {
         const point = state.checkpoints.find((c) => c.id === id);
         if (!point) return;
@@ -14416,17 +14948,18 @@ function decodeText(bytes) {
         return complete ? singleFileFrom(text) : null;
       }
 
+      const changesTicks = (text) =>
+        Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length)) + 1;
+      /** Text of a file as a code block, whatever is in it. */
+      function changesBlock(path, text) {
+        const fence = "`".repeat(changesTicks(text));
+        return `${fence}${languageOf(path)}\n${text}${/\n$/.test(text) ? "" : "\n"}${fence}`;
+      }
       function changesRequest(path, before, instruction, selection) {
-        const longest = (text) =>
-          Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-        const block = (text) => {
-          const fence = "`".repeat(longest(text) + 1);
-          return `${fence}${languageOf(path)}\n${text}${/\n$/.test(text) ? "" : "\n"}${fence}`;
-        };
         const parts = [
           before === null
             ? `Write the new file ${path}.`
-            : `The file to rewrite is ${path}. This is all of it:\n${block(before)}`,
+            : `The file to rewrite is ${path}. This is all of it:\n${changesBlock(path, before)}`,
         ];
         if (selection?.text && selection.path === path) {
           const { text, from, to } = selection;
@@ -14437,11 +14970,11 @@ function decodeText(bytes) {
               ? ` (from line ${line(from)} to line ${line(Math.max(from, to - 1))})`
               : "";
           parts.push(
-            `Change only the selected part${where} and keep the rest as it is:\n${block(text)}`,
+            `Change only the selected part${where} and keep the rest as it is:\n${changesBlock(path, text)}`,
           );
         }
         parts.push(
-          `Reply with the complete new text of ${path} in one code block fenced with ${longest(before ?? "") + 1} backticks.`,
+          `Reply with the complete new text of ${path} in one code block fenced with ${changesTicks(before ?? "")} backticks.`,
         );
         const extra = parts.join("\n\n");
         return typeof instruction === "string"
@@ -14458,11 +14991,13 @@ function decodeText(bytes) {
         const { selection, provider, reply, task: given } = options;
         const clean = normalizePath(path);
         const name = approvalName(clean ?? "");
-        const refuse = (message, partial = "", actions = []) => {
+        const refuse = (message, partial = "", actions = [], cost = 0) => {
           changesSay(message, actions);
           // The chat has its own Try again.
           if (reply)
             reply.fail(message, partial, {
+              cost,
+              counted: true,
               buttons: actions.filter(({ label }) => label !== "Try again"),
             });
           else toast(message, { long: true });
@@ -14503,13 +15038,12 @@ function decodeText(bytes) {
             signal: task.signal,
             onText: (delta) => reply?.text(delta),
             onReasoning: (delta) => reply?.reasoning(delta),
+            chat: session?.id,
           });
           const { text, cost, model } = answer;
           const content = changesFileFrom(text, clean, before ?? "");
           const cut = answer.finishReason === "length";
           const bad = cut || content === null || (before?.trim() && !content.trim());
-          // The chat adds the cost of the answers that it keeps.
-          if (bad || !reply) agentUiAddCost(session?.id, cost);
           if (bad)
             return refuse(
               cut
@@ -14518,8 +15052,16 @@ function decodeText(bytes) {
               text,
               [
                 { label: "Try again", run: again },
-                { label: "Raise the answer limit", run: () => changesRaise(again) },
+                ...(changesMoreRoom(model)
+                  ? [
+                      {
+                        label: "Raise the answer limit",
+                        run: () => changesRaise(again),
+                      },
+                    ]
+                  : []),
               ],
+              cost,
             );
           const typed = reply ? agentUiAsked(session) : instruction;
           const label = titleFrom(typeof typed === "string" ? typed : clean);
@@ -14528,18 +15070,25 @@ function decodeText(bytes) {
             ? `Here is a new version of ${name}. Look through the changes in the workspace, then apply them.`
             : `The model suggests no changes to ${name}.`;
           if (!offered) changesSay(message);
-          reply?.finish({ text: message, cost, model, stopped: false, tools: [] });
+          reply?.finish({
+            ...{ text: message, cost, model, counted: true },
+            ...{ stopped: false, tools: [] },
+          });
           if (offered) changesOpen();
           return offered;
         } catch (error) {
           if (!isAbort(error) && !task.signal.aborted)
-            return refuse(error.message, error.partial, [
-              { label: "Try again", run: again },
-            ]);
+            return refuse(
+              error.message,
+              error.partial,
+              [{ label: "Try again", run: again }],
+              error.cost,
+            );
           changesSay("Stopped. Nothing was changed.");
           reply?.finish({
             text: error.partial ?? "",
-            cost: 0,
+            cost: error.cost,
+            counted: true,
             model: modelFor(provider),
             stopped: true,
             tools: [],
@@ -14548,6 +15097,13 @@ function decodeText(bytes) {
         } finally {
           if (!given) task.end();
         }
+      }
+      /** Twice the answer limit, or 0 when `model` cannot write longer answers. */
+      function changesMoreRoom(model) {
+        const { maxTokens } = state.settings;
+        const more = Math.min(1e6, maxTokens * 2);
+        const limit = (wanted) => answerLimit(wanted, modelInfo(model));
+        return limit(more) > limit(maxTokens) ? more : 0;
       }
       function changesRaise(again) {
         const maxTokens = Math.min(1e6, state.settings.maxTokens * 2);
@@ -15815,8 +16371,9 @@ function decodeText(bytes) {
             maxTokens: 160,
             record: false,
           });
-        } catch (_) {
-          // A missing suggestion is not worth a message.
+        } catch (error) {
+          // A missing suggestion is not worth a message, but it may have a cost.
+          answer = { model: error.model, cost: error.cost };
         }
         // It has to be paid, also when nobody is waiting for it any more.
         if (answer?.cost) {
@@ -15871,41 +16428,107 @@ function decodeText(bytes) {
       on("#autocompleteBox", "click", () => wsTakeGhost());
 
       /* Workspace: search and replace in all files. */
-      const wsSearch = { regex: false, exact: false, timer: 0, run: 0 };
+      const wsSearch = {
+        regex: false,
+        exact: false,
+        timer: 0,
+        run: 0,
+        worker: null, // stops the last search by pattern
+      };
       const wsMatches = (count) => (count === 1 ? "1 match" : `${count} matches`);
       const wsSearchOptions = () => ({
         regex: wsSearch.regex,
         caseSensitive: wsSearch.exact,
         include: $("#wsSearchInclude").value.trim() || undefined,
       });
+      /* Runs in the worker, next to the functions of searchWorkerSource(). It goes
+         line by line, so that what was found is out before a line that never ends. */
+      function wsWorkerRun([files, query, options, text]) {
+        postMessage({ ready: true });
+        if (text !== undefined) {
+          const {
+            changed,
+            error,
+            files: next,
+          } = replaceAll(files, query, text, options);
+          const only = changed.map(({ path }) => [path, next[path]]);
+          return { changed, error, files: Object.fromEntries(only) };
+        }
+        const end = Date.now() + 500;
+        let left = options.limit ?? 100;
+        for (const path of workspaceSelect(files)) {
+          const lines = files[path].split(/\r\n|\n|\r/);
+          for (let i = 0; i < lines.length; i += 1) {
+            if (Date.now() > end) return { truncated: true, late: true };
+            const { hits, truncated, error } = searchFiles(
+              { [path]: lines[i] },
+              query,
+              { ...options, limit: left },
+            );
+            if (error) return { error };
+            if (hits.length)
+              postMessage({ hits: hits.map((hit) => ({ ...hit, line: i + 1 })) });
+            if (truncated) return { truncated };
+            left -= hits.length;
+          }
+        }
+        return { truncated: false };
+      }
+      const wsWorkerSource = () => `${searchWorkerSource()}
+      const wsWorkerRun = ${wsWorkerRun};
+      globalThis.onmessage = ({ data }) => postMessage(wsWorkerRun(data));`;
       /**
-       * searchFiles() or replaceAll() with a pattern, in a worker: some patterns
-       * would keep this page busy for hours, and a worker can be stopped. Resolves to
-       * what the function returns.
+       * searchFiles() with a pattern, or replaceAll() when there is a `text`, in a
+       * worker: some patterns would keep this page busy for hours, and a worker can
+       * be stopped. Resolves to what the function returns, with `late: true` when the
+       * time was up before everything was searched.
        */
-      function wsInWorker(name, files, ...args) {
+      function wsInWorker(all, query, { include, signal, ...options }, text) {
+        const matches = include ? globMatcher(include) : () => true;
+        const files = Object.fromEntries(
+          Object.entries(all).filter(([path]) => matches(path)),
+        );
         return new Promise((resolve) => {
-          const code = new Blob([searchWorkerSource()], { type: "text/javascript" });
+          const code = new Blob([wsWorkerSource()], { type: "text/javascript" });
           const url = URL.createObjectURL(code);
+          const hits = [];
           let worker = null;
-          const end = (result) => {
+          let timer = 0;
+          const end = ({ files: next, ...result }) => {
             clearTimeout(timer);
+            if (worker) worker.onmessage = worker.onerror = null;
             worker?.terminate();
             URL.revokeObjectURL(url);
-            resolve(result);
+            resolve({ hits, changed: [], files: { ...all, ...next }, ...result });
           };
-          const fail = (error) => end({ hits: [], files, changed: [], error });
-          const timer = setTimeout(
-            () => fail("That pattern takes too long. Make it simpler."),
-            800,
-          );
+          const fail = (error) => end({ error });
           const broken = () =>
             fail("Patterns do not work in this browser. Search for plain text.");
+          // Starting takes a while on a slow phone or with many files.
+          timer = setTimeout(
+            () =>
+              fail(
+                "The search could not start. Try again, or search in fewer files.",
+              ),
+            8000,
+          );
+          signal?.addEventListener("abort", () => end({}));
           try {
             worker = new Worker(url);
-            worker.onmessage = ({ data }) => end(data);
+            worker.onmessage = ({ data }) => {
+              if (data.hits) hits.push(...data.hits);
+              else if (!data.ready) end(data);
+              else {
+                clearTimeout(timer);
+                // It ends by itself after 500 ms, unless one line keeps it busy.
+                timer = setTimeout(() => {
+                  if (hits.length) end({ truncated: true, late: true });
+                  else fail("That pattern takes too long. Make it simpler.");
+                }, 800);
+              }
+            };
             worker.onerror = broken;
-            worker.postMessage([name, files, ...args]);
+            worker.postMessage([files, query, options, text]);
           } catch (_) {
             broken();
           }
@@ -15913,7 +16536,7 @@ function decodeText(bytes) {
       }
       /** For the agent: searchFiles() with a pattern. */
       const wsSearchRegex = (files, query, options) =>
-        wsInWorker("searchFiles", files, query, { ...options, regex: true });
+        wsInWorker(files, query, { ...options, regex: true });
 
       /** The line of a hit, cut to the part around it, with the match marked. */
       function wsHitText(hit, query) {
@@ -15937,6 +16560,7 @@ function decodeText(bytes) {
         clearTimeout(wsSearch.timer);
         wsSearch.run += 1;
         const { run } = wsSearch;
+        wsSearch.worker?.abort();
         const query = $("#wsSearchText").value;
         const list = $("#wsResults");
         const note = $("#wsSearchNote");
@@ -15948,9 +16572,11 @@ function decodeText(bytes) {
         const options = { ...wsSearchOptions(), limit: 300 };
         // A mistake in a pattern is told at once.
         const { error: mistake } = searchFiles({}, query, options);
-        const { hits, truncated, error } =
+        wsSearch.worker = new AbortController();
+        const { signal } = wsSearch.worker;
+        const { hits, truncated, late, error } =
           options.regex && !mistake
-            ? await wsSearchRegex(state.files, query, options)
+            ? await wsSearchRegex(state.files, query, { ...options, signal })
             : searchFiles(state.files, query, options);
         if (run !== wsSearch.run) return;
         if (error) {
@@ -15963,11 +16589,13 @@ function decodeText(bytes) {
           groups.set(hit.path, [...(groups.get(hit.path) || []), hit]);
         note.textContent = !hits.length
           ? truncated
-            ? "That search took too long. Try a simpler one."
+            ? "The search ran out of time. Search in fewer files."
             : "Nothing found."
-          : truncated
-            ? `The first ${wsMatches(hits.length)}. Narrow the search to see the rest.`
-            : `${wsMatches(hits.length)} in ${plural(groups.size, "file")}.`;
+          : late
+            ? `${wsMatches(hits.length)} so far. The search ran out of time, so there may be more.`
+            : truncated
+              ? `The first ${wsMatches(hits.length)}. Narrow the search to see the rest.`
+              : `${wsMatches(hits.length)} in ${plural(groups.size, "file")}.`;
         list.replaceChildren(
           ...[...groups].map(([path, found]) =>
             make(
@@ -16005,7 +16633,7 @@ function decodeText(bytes) {
         const options = wsSearchOptions();
         const plan = (files) =>
           options.regex
-            ? wsInWorker("replaceAll", files, query, text, options)
+            ? wsInWorker(files, query, options, text)
             : replaceAll(files, query, text, options);
         let first = plan(state.files);
         if (options.regex) first = await first;
@@ -17833,6 +18461,15 @@ function decodeText(bytes) {
           description: text(raw.description, 400),
           ...(Number.isFinite(raw.context_length)
             ? { context_length: raw.context_length }
+            : {}),
+          ...(raw.top_provider?.max_completion_tokens > 0
+            ? {
+                top_provider: {
+                  max_completion_tokens: Number(
+                    raw.top_provider.max_completion_tokens,
+                  ),
+                },
+              }
             : {}),
           ...(Number.isFinite(raw.created) ? { created: raw.created } : {}),
           pricing: {
@@ -20210,23 +20847,24 @@ function decodeText(bytes) {
         store.dirty = false;
         clearTimeout(store.timer);
         store.timer = 0;
+        // Another tab stops saving first, or it would write its copy back.
+        await takeStore();
         if (store.db) {
           try {
-            await new Promise((resolve, reject) => {
-              const tx = store.db.transaction("kv", "readwrite");
-              tx.objectStore("kv").clear();
-              tx.oncomplete = resolve;
-              tx.onerror = tx.onabort = () => reject(tx.error);
-            });
+            await idbWrite((kv) => kv.clear());
           } catch (error) {
             // Everything is still there, so go on as before.
-            store.readOnly = wasReadOnly;
+            store.readOnly = wasReadOnly || store.mine === false;
             save();
             throw error;
           }
           store.db.close();
-          // Emptied already; another open tab may hold up the removal itself.
-          indexedDB.deleteDatabase("forgepilot-local");
+          // Also removes what another tab was writing just now. Emptied already, so
+          // do not wait long for a tab that holds this up.
+          await Promise.race([
+            idbRequest(indexedDB.deleteDatabase("forgepilot-local")),
+            pause(1000),
+          ]).catch(() => {});
         }
         sessionKey = "";
         const keys = Array.from({ length: localStorage.length }, (_, i) =>
@@ -20235,6 +20873,7 @@ function decodeText(bytes) {
         for (const key of keys)
           if (/^(?:forgepilot|local-ai-workbench)/.test(key))
             localStorage.removeItem(key);
+        storeChannel?.postMessage("deleted");
       }
       on("#deleteEverything", "click", async () => {
         const field = make("input", {
@@ -20956,25 +21595,29 @@ function decodeText(bytes) {
         });
       }
 
+      /* Listens from the start: the news may come while the page still loads. */
+      try {
+        on(navigator.serviceWorker, "message", (event) => {
+          if (event.data?.type !== "forgepilot-new-version") return;
+          toast("New version ready", {
+            action: "Reload",
+            run: async () => {
+              await save(true);
+              location.reload();
+            },
+          });
+        });
+      } catch (_) {
+        // A closed-off frame may not even look at navigator.serviceWorker.
+      }
       const pwaCheckEvery = 30 * 60 * 1000;
       async function pwaStart() {
         const local = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$)/;
         if (!navigator.serviceWorker) return;
         if (location.protocol !== "https:" && !local.test(location.origin)) return;
         try {
-          const worker = navigator.serviceWorker;
-          const registration = await worker.register("sw.js");
-          on(worker, "message", (event) => {
-            if (event.data?.type !== "forgepilot-new-version") return;
-            toast("New version ready", {
-              action: "Reload",
-              run: async () => {
-                await save(true);
-                location.reload();
-              },
-            });
-          });
-          // The page is always loaded fresh, but an installed app stays open for days.
+          const registration = await navigator.serviceWorker.register("sw.js");
+          // An installed app stays open for days.
           let checked = Date.now();
           on(document, "visibilitychange", () => {
             if (document.visibilityState !== "visible") return;

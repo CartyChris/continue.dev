@@ -326,6 +326,24 @@ test("the step limit asks once more, without tools", async () => {
   assert.ok(types(r).includes("limit"));
 });
 
+test("an answer cut by the length limit runs none of its calls", async () => {
+  const cut = {
+    text: "Now the file",
+    toolCalls: [write("whole.js"), use("write_file", '{"path":"x","con')],
+    finishReason: "length",
+  };
+  const r = await run([turn(write("first.js")), cut, say("never asked")]);
+  assert.equal(r.reason, "cut");
+  assert.equal(r.text, "Now the file");
+  assert.equal(r.steps, 2);
+  assert.deepEqual(r.changed, ["first.js"]);
+  assert.equal(r.requests.length, 2);
+  assert.equal(r.events.filter((e) => e.type === "tool-start").length, 1);
+  assert.equal(r.events.at(-1).reason, "cut");
+  const plain = await run([{ ...say("Half a sent"), finishReason: "length" }]);
+  assert.deepEqual([plain.reason, plain.text], ["cut", "Half a sent"]);
+});
+
 test("budget and fit", async () => {
   let left = 1;
   const r = await run([turn(use("view_diff", {}))], {

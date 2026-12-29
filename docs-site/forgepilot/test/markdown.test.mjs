@@ -223,6 +223,18 @@ test("fenced code markup and info strings", () => {
   assert.doesNotMatch(html("```\nx\n```"), /apply|insert/);
 });
 
+test("only closed code blocks can be applied or inserted", () => {
+  for (const text of ["```js a.js\nx", "- item\n  ```js a.js\n  x"]) {
+    const open = html(text, { actions: true });
+    assert.match(open, /data-code-action="copy"/);
+    assert.match(open, /Not complete/);
+    assert.doesNotMatch(open, /apply|insert/);
+    const live = html(text, { actions: true, live: true });
+    assert.doesNotMatch(live, /Not complete|apply|insert/);
+    assert.doesNotMatch(html(text), /Not complete/);
+  }
+});
+
 test("highlight hook receives raw code and language", () => {
   const seen = [];
   const out = html("```js\na<b\n```", {

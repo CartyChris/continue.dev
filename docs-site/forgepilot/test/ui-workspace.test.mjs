@@ -748,6 +748,85 @@ test("a pattern that never ends is stopped, and the page goes on", async (t) => 
   assert.ok(page.window.objectUrls.every(({ revoked }) => revoked));
 });
 
+test("a pattern search that starts slowly is not cut short", async (t) => {
+  const page = await boot(t);
+  page.workers.delay = 1200;
+  page.click("#wsSearchRegex");
+  page.type("#wsSearchText", "b = \\d");
+  page.press("#wsSearchText", "Enter");
+  await page.until(() => page.$("#wsSearchNote").textContent);
+  assert.match(page.$("#wsSearchNote").textContent, /1 match in 1 file/);
+  // One that never starts is given up, and that is not the pattern's fault.
+  const { setTimeout: wait } = page.window;
+  page.window.setTimeout = (run, ms) => wait(run, ms === 8000 ? 50 : ms);
+  page.workers.delay = 400;
+  page.press("#wsSearchText", "Enter");
+  const note = () => page.$("#wsSearchNote").textContent;
+  await page.until(() => /could not start/.test(note()));
+  assert.doesNotMatch(note(), /pattern/i);
+  assert.equal(page.$(".ws-hit"), null);
+  page.window.setTimeout = wait;
+  // Typing on ends the search before it.
+  page.workers.delay = 100;
+  page.press("#wsSearchText", "Enter");
+  page.press("#wsSearchText", "Enter");
+  assert.deepEqual(
+    page.workers.slice(-2).map((worker) => worker.ended),
+    [true, false],
+  );
+  await page.until(() => page.$(".ws-hit"));
+});
+
+test("what a pattern found before it was stopped is kept", async (t) => {
+  const page = await boot(t, {
+    state: { files: { "a.txt": `x\naaa\n${"a".repeat(60)}!\naa` } },
+  });
+  page.click("#wsSearchRegex");
+  page.type("#wsSearchText", "(a+)+$");
+  page.press("#wsSearchText", "Enter");
+  await page.until(() => page.$(".ws-hit"));
+  assert.equal(page.$$(".ws-hit").length, 1);
+  assert.equal(page.$(".ws-hit").dataset.line, "2");
+  const note = page.$("#wsSearchNote").textContent;
+  assert.match(note, /^1 match so far\. .*may be more/);
+  const agent = await page.app.run(
+    `runTool("search_files", { query: "(a+)+$", regex: true }, { getFiles: () => state.files, searchRegex: wsSearchRegex })`,
+  );
+  assert.match(agent, /^a\.txt:2:1: aaa\n\[The search stopped early/);
+});
+
+test("too much text to search is not blamed on the pattern", async (t) => {
+  const page = await boot(t, {
+    state: { files: { "a.txt": `${"a".repeat(18)}!\n`.repeat(9000) } },
+  });
+  page.click("#wsSearchRegex");
+  page.type("#wsSearchText", "(a+)+$");
+  page.press("#wsSearchText", "Enter");
+  const note = () => page.$("#wsSearchNote").textContent;
+  await page.until(note);
+  assert.match(note(), /ran out of time\. Search in fewer files/);
+});
+
+test("a pattern search copies only the files it looks in", async (t) => {
+  const page = await boot(t);
+  page.click("#wsSearchRegex");
+  page.type("#wsSearchInclude", "*.md");
+  page.type("#wsSearchText", "^.");
+  page.type("#wsSearchReplace", "!");
+  page.press("#wsSearchText", "Enter");
+  await page.until(() => page.$(".ws-hit"));
+  page.click("#wsReplaceAll");
+  await page.until(() => page.dialog());
+  await page.answer("Replace all");
+  await page.until(() => /Replaced/.test(page.toast()));
+  assert.ok(page.workers.length >= 3);
+  for (const { sent } of page.workers)
+    assert.ok(!JSON.stringify(sent).includes("app.js"));
+  assert.deepEqual(Object.keys(page.files()), Object.keys(files));
+  assert.equal(page.files()["src/app.js"], files["src/app.js"]);
+  assert.notEqual(page.files()["README.md"], files["README.md"]);
+});
+
 test("replacing by pattern asks first, and not when files changed", async (t) => {
   const page = await boot(t);
   page.click("#wsSearchRegex");
@@ -1551,6 +1630,20 @@ test("a workspace's own rules and agents come in only when ticked", async (t) =>
   page.undo();
   assert.deepEqual([...page.app.state.rules], ["Mine"]);
   assert.equal(page.app.state.agents.length, 1);
+});
+
+test("importing the same workspace twice adds its agents once", async (t) => {
+  const page = await boot(t, { state: ours });
+  await importStrangers(page);
+  page.dialog().querySelector("input[type=checkbox]").click();
+  await page.answer("Replace project");
+  await importStrangers(page);
+  assert.equal(page.dialog().querySelector("input[type=checkbox]"), null);
+  await page.answer("Replace project");
+  assert.deepEqual(
+    [...page.app.state.agents].map((a) => a.name),
+    ["Default", "Default (imported)"],
+  );
 });
 
 test("a workspace without rules of its own offers none", async (t) => {

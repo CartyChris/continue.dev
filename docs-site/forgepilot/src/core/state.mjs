@@ -67,7 +67,7 @@ export function defaultState({ files = {}, models = [], agents = [] } = {}) {
       temperature: 0.4,
       topP: 0.9,
       topK: 40,
-      maxTokens: 2048,
+      maxTokens: 8192,
       contextSize: 128000,
       seed: 0,
       reasoning: "medium",
@@ -161,7 +161,18 @@ const stateToolLine = (line) =>
       .map(([key, v]) => [key, typeof v === "string" ? v.slice(0, 4000) : v]),
   );
 
-const stateMessages = (raw, fallbackAt) =>
+// What an agent run changed, for its Undo: the restore point, and for each path
+// the mark of what the run left there.
+const stateRun = (raw) => {
+  const files = (Array.isArray(raw?.files) ? raw.files : [])
+    .filter((f) => Array.isArray(f) && f.length === 2 && f.every(stateIsText))
+    .slice(0, 2000);
+  return stateText(raw?.point) && files.length
+    ? { point: raw.point, files }
+    : null;
+};
+
+const stateMessages = (raw, fallbackAt, isNested = false) =>
   stateObjects(raw)
     .map((m) => {
       const role = m.role === "ai" ? "assistant" : m.role;
@@ -183,6 +194,22 @@ const stateMessages = (raw, fallbackAt) =>
       if (typeof m.reasoning === "string") out.reasoning = m.reasoning;
       if (Array.isArray(m.tools))
         out.tools = stateObjects(m.tools).map(stateToolLine);
+      if (typeof m.file === "string") out.file = m.file.slice(0, 1000);
+      const run = stateRun(m.run);
+      if (run) out.run = run;
+      const earlier =
+        isNested || !Array.isArray(m.earlier)
+          ? []
+          : stateMessages(m.earlier, fallbackAt, true);
+      if (earlier.length) out.earlier = earlier;
+      // It was still being written when the page went away.
+      if (m.live === true)
+        out.tools = [
+          ...(out.tools ?? []).map((step) =>
+            step.state === "running" ? { ...step, state: "stopped" } : step,
+          ),
+          { state: "note", title: "Interrupted" },
+        ];
       return out;
     })
     .filter(Boolean)
@@ -347,6 +374,8 @@ const stateSettings = (raw, defaults, isOld) => {
       statePolicies.includes(policy[key]) ? policy[key] : base,
     ]),
   );
+  // The limit v2 came with is too short for a whole file.
+  if (isOld && out.maxTokens === 2048) out.maxTokens = defaults.maxTokens;
   if (isOld && raw.toolPolicy === undefined)
     out.toolPolicy.write = raw.approval === false ? "auto" : "ask";
   return out;
@@ -449,11 +478,18 @@ const stateGuarded = ["rememberKey", "provider", "ollamaUrl", "models"];
 // Text that tells the model what to do, so a file never brings it in unasked.
 const stateExtras = ["rules", "agents", "prompts"];
 
-/** The entries of `theirs` that are not in `mine` word for word. */
-const stateNew = (theirs, mine) => {
-  const known = new Set(mine.map((v) => JSON.stringify(v)));
-  return theirs.filter((v) => {
-    const text = JSON.stringify(v);
+// "X (imported)" and "X (imported 2)" are what addExtras() made of an "X".
+const stateBaseName = (name) => name.replace(/ \(imported(?: \d+)?\)$/, "");
+
+/** The entries of `theirs`, cleaned, with content that is not in `mine`. */
+const stateNew = (key, theirs, mine) => {
+  const textOf = (v) =>
+    JSON.stringify(
+      typeof v === "string" ? v : { ...v, name: stateBaseName(v.name) },
+    );
+  const known = new Set(stateLists[key](mine).map(textOf));
+  return stateLists[key](theirs).filter((v) => {
+    const text = textOf(v);
     return !known.has(text) && known.add(text);
   });
 };
@@ -508,7 +544,7 @@ export function importWorkspace(raw, current) {
   const extras = {};
   for (const [key, clean] of Object.entries(stateLists))
     if (stateExtras.includes(key))
-      extras[key] = stateNew(clean(file[key]), clean(current[key]));
+      extras[key] = stateNew(key, file[key], current[key]);
     else if (Array.isArray(file[key])) state[key] = clean(file[key]);
   extras.rules = extras.rules.filter((rule) => rule.trim());
   const sessions = stateSessionsOf(file);
@@ -519,24 +555,27 @@ export function importWorkspace(raw, current) {
   return { state: stateConsistent(state), notes, extras };
 }
 
-/** Adds the extras of a workspace file; nothing is replaced or put to use. */
+/**
+ * Adds the extras of a workspace file that are not there yet; nothing is
+ * replaced or put to use.
+ */
 export function addExtras(state, { rules, agents, prompts }) {
-  const add = (mine, theirs) => {
-    const list = [...mine];
+  const add = (key, theirs) => {
+    const list = [...state[key]];
     const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-    for (const item of theirs) {
+    for (const item of stateNew(key, theirs, list)) {
       let { name } = item;
       for (let n = 1; list.some((v) => same(v.name, name)); n++)
-        name = `${item.name} (imported${n > 1 ? ` ${n}` : ""})`;
+        name = `${stateBaseName(item.name)} (imported${n > 1 ? ` ${n}` : ""})`;
       list.push({ ...item, name });
     }
     return list;
   };
   return {
     ...state,
-    rules: [...state.rules, ...rules.filter((r) => !state.rules.includes(r))],
-    agents: add(state.agents, agents),
-    prompts: add(state.prompts, prompts),
+    rules: [...state.rules, ...stateNew("rules", rules, state.rules)],
+    agents: add("agents", agents),
+    prompts: add("prompts", prompts),
   };
 }
 

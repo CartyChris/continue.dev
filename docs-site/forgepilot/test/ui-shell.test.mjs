@@ -657,6 +657,18 @@ test("a new version offers to reload, other messages do not", async (t) => {
   clean(page);
 });
 
+test("a new version found while the page was still starting is told", async (t) => {
+  const { page, serviceWorker } = await pwaPage(
+    t,
+    undefined,
+    () => new Promise(() => {}),
+  );
+  const data = { type: "forgepilot-new-version" };
+  serviceWorker.dispatchEvent(new MessageEvent("message", { data }));
+  assert.match(page.$("#toast").textContent, /New version ready/);
+  clean(page);
+});
+
 /** Runs sw.js with fake caches. `server` answers, or throws when offline. */
 async function startWorker(server, existing = {}) {
   const boxes = new Map(
@@ -667,17 +679,25 @@ async function startWorker(server, existing = {}) {
   );
   const listeners = {};
   const fetched = [];
+  const timers = [];
+  const told = [];
   const self = {
     location: new URL("https://a.test/sub/forgepilot-local/sw.js"),
     addEventListener: (type, handler) => (listeners[type] = handler),
     skipWaiting() {},
-    clients: { claim: async () => {} },
+    clients: {
+      claim: async () => {},
+      get: async (id) => ({
+        postMessage: (data) => told.push([id, data.type]),
+      }),
+    },
   };
   vm.runInNewContext(await readFile(new URL("sw.js", folder), "utf8"), {
     self,
     URL,
     Response,
     Promise,
+    setTimeout: (run, ms) => timers.push({ run, ms }),
     caches: {
       keys: async () => [...boxes.keys()],
       delete: async (name) => boxes.delete(name),
@@ -696,7 +716,7 @@ async function startWorker(server, existing = {}) {
       return server.answer(url);
     },
   });
-  const send = async (type, fields = {}) => {
+  const send = async (type, fields = {}, ready = () => {}) => {
     const waits = [];
     let response;
     listeners[type]({
@@ -705,16 +725,25 @@ async function startWorker(server, existing = {}) {
       respondWith: (promise) => (response = promise),
     });
     const result = response && (await response);
+    ready(result);
     await Promise.all(waits);
     return result;
   };
   return {
     boxes,
     fetched,
+    timers,
+    told,
     send,
-    get: (url, method = "GET") => send("fetch", { request: { url, method } }),
+    get: (url, method = "GET", ready) =>
+      send(
+        "fetch",
+        { request: { url, method }, resultingClientId: "tab" },
+        ready,
+      ),
   };
 }
+const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const home = "https://a.test/sub/forgepilot-local/";
 const online = (text) => () => new Response(text);
 const offline = () => {
@@ -750,6 +779,75 @@ test("sw: an error page is never kept, and a broken server is bridged", async ()
   assert.equal((await worker.get(home)).status, 404);
   server.answer = () => new Response("down", { status: 503 });
   assert.equal(await (await worker.get(home)).text(), "one");
+});
+
+test("sw: a slow network shows the stored page, then tells of a new one", async () => {
+  const stalled = () => {
+    let finish;
+    const body = new ReadableStream({
+      start(control) {
+        control.enqueue(new TextEncoder().encode("t"));
+        finish = () => {
+          control.enqueue(new TextEncoder().encode("wo"));
+          control.close();
+        };
+      },
+    });
+    return [new Response(body), () => finish()];
+  };
+  const silent = () => {
+    let finish;
+    const answer = new Promise((resolve) => (finish = resolve));
+    return [answer, () => finish(new Response("two"))];
+  };
+  for (const slow of [silent, stalled]) {
+    const server = { answer: online("one") };
+    const worker = await startWorker(server);
+    await worker.send("install");
+    const [answer, finish] = slow();
+    server.answer = () => answer;
+    let shown = null;
+    const all = worker.get(home, "GET", (response) => (shown = response));
+    await tick(10);
+    assert.equal(shown, null);
+    assert.deepEqual(
+      worker.timers.map(({ ms }) => ms),
+      [4000],
+    );
+    worker.timers[0].run();
+    await tick(10);
+    assert.equal(await shown.text(), "one");
+    assert.deepEqual(worker.told, []);
+    finish();
+    await all;
+    assert.deepEqual(worker.told, [["tab", "forgepilot-new-version"]]);
+    server.answer = offline;
+    assert.equal(await (await worker.get(home)).text(), "two");
+  }
+});
+
+test("sw: a slow network with nothing new says nothing", async () => {
+  const server = { answer: online("one") };
+  const worker = await startWorker(server);
+  await worker.send("install");
+  let finish;
+  server.answer = () => new Promise((resolve) => (finish = resolve));
+  const all = worker.get(home);
+  await tick(10);
+  worker.timers[0]?.run();
+  await tick(10);
+  finish(new Response("one"));
+  assert.equal(await (await all).text(), "one");
+  // A network that is quick again is not told about either.
+  server.answer = online("two");
+  assert.equal(await (await worker.get(home)).text(), "two");
+  assert.deepEqual(worker.told, []);
+});
+
+test("sw: with nothing stored it waits for the network", async () => {
+  const worker = await startWorker({ answer: online("one") });
+  assert.equal(await (await worker.get(home)).text(), "one");
+  assert.deepEqual(worker.timers, []);
 });
 
 test("sw: with nothing stored, offline fails as it would without it", async () => {

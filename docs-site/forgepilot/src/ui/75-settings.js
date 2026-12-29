@@ -212,23 +212,24 @@ async function panelDeleteAll() {
   store.dirty = false;
   clearTimeout(store.timer);
   store.timer = 0;
+  // Another tab stops saving first, or it would write its copy back.
+  await takeStore();
   if (store.db) {
     try {
-      await new Promise((resolve, reject) => {
-        const tx = store.db.transaction("kv", "readwrite");
-        tx.objectStore("kv").clear();
-        tx.oncomplete = resolve;
-        tx.onerror = tx.onabort = () => reject(tx.error);
-      });
+      await idbWrite((kv) => kv.clear());
     } catch (error) {
       // Everything is still there, so go on as before.
-      store.readOnly = wasReadOnly;
+      store.readOnly = wasReadOnly || store.mine === false;
       save();
       throw error;
     }
     store.db.close();
-    // Emptied already; another open tab may hold up the removal itself.
-    indexedDB.deleteDatabase("forgepilot-local");
+    // Also removes what another tab was writing just now. Emptied already, so
+    // do not wait long for a tab that holds this up.
+    await Promise.race([
+      idbRequest(indexedDB.deleteDatabase("forgepilot-local")),
+      pause(1000),
+    ]).catch(() => {});
   }
   sessionKey = "";
   const keys = Array.from({ length: localStorage.length }, (_, i) =>
@@ -237,6 +238,7 @@ async function panelDeleteAll() {
   for (const key of keys)
     if (/^(?:forgepilot|local-ai-workbench)/.test(key))
       localStorage.removeItem(key);
+  storeChannel?.postMessage("deleted");
 }
 on("#deleteEverything", "click", async () => {
   const field = make("input", {

@@ -508,6 +508,62 @@ function changesRestore(id) {
   buzz(12);
   toast("The files are back as they were.");
 }
+/** What a file holds, in short: enough to see that it is another text. */
+function changesMark(path, files) {
+  const text = changesNow(path, files);
+  if (text === null) return "none";
+  let hash = 0;
+  for (let i = 0; i < text.length; i += 1)
+    hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;
+  return `${text.length}:${hash}`;
+}
+/** The files of an agent run (see agentUiTellChanges) that can be put back. */
+function changesLeft({ point, files }) {
+  const then = checkpointFiles(state, point);
+  if (!then) return [];
+  return files.filter(([path]) => changesNow(path) !== changesNow(path, then));
+}
+/** Puts back only what an agent run changed. */
+async function changesUndoRun(run) {
+  const then = checkpointFiles(state, run.point);
+  if (!then) {
+    toast("That restore point is no longer kept.");
+    return;
+  }
+  let back = changesLeft(run);
+  const edited = back.filter(([path, mark]) => changesMark(path) !== mark);
+  if (edited.length) {
+    const names = edited.map(([path]) => approvalName(path)).join(", ");
+    const answer = await ask({
+      title: "These files were changed since",
+      body: `${names}\n\nPutting them back also takes away what was changed after the agent, or in between.`,
+      buttons: [
+        { label: "Cancel", value: null },
+        edited.length < back.length && {
+          label: "Leave my changes",
+          value: "leave",
+        },
+        { label: "Put back", value: "all", kind: "primary danger" },
+      ].filter(Boolean),
+    });
+    if (!answer) return;
+    if (answer === "leave")
+      back = back.filter((file) => !edited.includes(file));
+  }
+  if (!back.length) {
+    toast("The files are already as they were.");
+    return;
+  }
+  snapshot("Before undo");
+  const next = back.reduce((all, [path]) => {
+    const text = changesNow(path, then);
+    return text === null ? withoutFile(all, path) : withFile(all, path, text);
+  }, state.files);
+  setFiles(next);
+  render("changes");
+  buzz(12);
+  toast("The files are back as they were.");
+}
 async function changesAskRestore(id) {
   const point = state.checkpoints.find((c) => c.id === id);
   if (!point) return;
@@ -616,17 +672,18 @@ function changesFileFrom(text, path, before) {
   return complete ? singleFileFrom(text) : null;
 }
 
+const changesTicks = (text) =>
+  Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length)) + 1;
+/** Text of a file as a code block, whatever is in it. */
+function changesBlock(path, text) {
+  const fence = "`".repeat(changesTicks(text));
+  return `${fence}${languageOf(path)}\n${text}${/\n$/.test(text) ? "" : "\n"}${fence}`;
+}
 function changesRequest(path, before, instruction, selection) {
-  const longest = (text) =>
-    Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  const block = (text) => {
-    const fence = "`".repeat(longest(text) + 1);
-    return `${fence}${languageOf(path)}\n${text}${/\n$/.test(text) ? "" : "\n"}${fence}`;
-  };
   const parts = [
     before === null
       ? `Write the new file ${path}.`
-      : `The file to rewrite is ${path}. This is all of it:\n${block(before)}`,
+      : `The file to rewrite is ${path}. This is all of it:\n${changesBlock(path, before)}`,
   ];
   if (selection?.text && selection.path === path) {
     const { text, from, to } = selection;
@@ -637,11 +694,11 @@ function changesRequest(path, before, instruction, selection) {
         ? ` (from line ${line(from)} to line ${line(Math.max(from, to - 1))})`
         : "";
     parts.push(
-      `Change only the selected part${where} and keep the rest as it is:\n${block(text)}`,
+      `Change only the selected part${where} and keep the rest as it is:\n${changesBlock(path, text)}`,
     );
   }
   parts.push(
-    `Reply with the complete new text of ${path} in one code block fenced with ${longest(before ?? "") + 1} backticks.`,
+    `Reply with the complete new text of ${path} in one code block fenced with ${changesTicks(before ?? "")} backticks.`,
   );
   const extra = parts.join("\n\n");
   return typeof instruction === "string"
@@ -658,11 +715,13 @@ async function editFileWithAI(path, instruction, options = {}) {
   const { selection, provider, reply, task: given } = options;
   const clean = normalizePath(path);
   const name = approvalName(clean ?? "");
-  const refuse = (message, partial = "", actions = []) => {
+  const refuse = (message, partial = "", actions = [], cost = 0) => {
     changesSay(message, actions);
     // The chat has its own Try again.
     if (reply)
       reply.fail(message, partial, {
+        cost,
+        counted: true,
         buttons: actions.filter(({ label }) => label !== "Try again"),
       });
     else toast(message, { long: true });
@@ -703,13 +762,12 @@ async function editFileWithAI(path, instruction, options = {}) {
       signal: task.signal,
       onText: (delta) => reply?.text(delta),
       onReasoning: (delta) => reply?.reasoning(delta),
+      chat: session?.id,
     });
     const { text, cost, model } = answer;
     const content = changesFileFrom(text, clean, before ?? "");
     const cut = answer.finishReason === "length";
     const bad = cut || content === null || (before?.trim() && !content.trim());
-    // The chat adds the cost of the answers that it keeps.
-    if (bad || !reply) agentUiAddCost(session?.id, cost);
     if (bad)
       return refuse(
         cut
@@ -718,8 +776,16 @@ async function editFileWithAI(path, instruction, options = {}) {
         text,
         [
           { label: "Try again", run: again },
-          { label: "Raise the answer limit", run: () => changesRaise(again) },
+          ...(changesMoreRoom(model)
+            ? [
+                {
+                  label: "Raise the answer limit",
+                  run: () => changesRaise(again),
+                },
+              ]
+            : []),
         ],
+        cost,
       );
     const typed = reply ? agentUiAsked(session) : instruction;
     const label = titleFrom(typeof typed === "string" ? typed : clean);
@@ -728,18 +794,25 @@ async function editFileWithAI(path, instruction, options = {}) {
       ? `Here is a new version of ${name}. Look through the changes in the workspace, then apply them.`
       : `The model suggests no changes to ${name}.`;
     if (!offered) changesSay(message);
-    reply?.finish({ text: message, cost, model, stopped: false, tools: [] });
+    reply?.finish({
+      ...{ text: message, cost, model, counted: true },
+      ...{ stopped: false, tools: [] },
+    });
     if (offered) changesOpen();
     return offered;
   } catch (error) {
     if (!isAbort(error) && !task.signal.aborted)
-      return refuse(error.message, error.partial, [
-        { label: "Try again", run: again },
-      ]);
+      return refuse(
+        error.message,
+        error.partial,
+        [{ label: "Try again", run: again }],
+        error.cost,
+      );
     changesSay("Stopped. Nothing was changed.");
     reply?.finish({
       text: error.partial ?? "",
-      cost: 0,
+      cost: error.cost,
+      counted: true,
       model: modelFor(provider),
       stopped: true,
       tools: [],
@@ -748,6 +821,13 @@ async function editFileWithAI(path, instruction, options = {}) {
   } finally {
     if (!given) task.end();
   }
+}
+/** Twice the answer limit, or 0 when `model` cannot write longer answers. */
+function changesMoreRoom(model) {
+  const { maxTokens } = state.settings;
+  const more = Math.min(1e6, maxTokens * 2);
+  const limit = (wanted) => answerLimit(wanted, modelInfo(model));
+  return limit(more) > limit(maxTokens) ? more : 0;
 }
 function changesRaise(again) {
   const maxTokens = Math.min(1e6, state.settings.maxTokens * 2);

@@ -106,6 +106,32 @@ export function streamResponse(
     headers: { "content-type": "text/event-stream" },
   });
 }
+/** An answer whose text the test sends piece by piece. */
+export function slowAnswer() {
+  const encoder = new TextEncoder();
+  let controller;
+  const stream = new ReadableStream({ start: (c) => (controller = c) });
+  const event = (delta) =>
+    `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`;
+  return {
+    respond: (init) => {
+      init.signal.addEventListener("abort", () =>
+        controller.error(new DOMException("Stopped", "AbortError")),
+      );
+      return new Response(stream, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    },
+    send: (content) => controller.enqueue(encoder.encode(event({ content }))),
+    think: (reasoning) =>
+      controller.enqueue(encoder.encode(event({ reasoning }))),
+    end: () => {
+      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+    fail: () => controller.error(new TypeError("network")),
+  };
+}
 export const jsonResponse = (body, status = 200) =>
   new Response(JSON.stringify(body), {
     status,

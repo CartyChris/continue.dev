@@ -132,7 +132,7 @@ test("every key is checked", () => {
   const s = state.settings;
   assert.equal(s.temperature, 2);
   assert.equal(s.topP, 0.5);
-  assert.equal(s.maxTokens, 2048);
+  assert.equal(s.maxTokens, 8192);
   assert.equal(s.maxSteps, 1);
   assert.ok(s.fontSize <= 40);
   assert.equal(s.stream, true);
@@ -257,17 +257,71 @@ test("import keeps the person's own rules, agents and prompts", () => {
   const none = importWorkspace('{"files":{}}', current).extras;
   assert.deepEqual(none, { rules: [], agents: [], prompts: [] });
 
-  const more = addExtras(addExtras(state, extras), extras);
+  const other = {
+    rules: [],
+    agents: [{ name: "me", prompt: "third", model: "" }],
+    prompts: [{ name: "fix (imported)", description: "", prompt: "Third" }],
+  };
+  const more = addExtras(addExtras(state, extras), other);
   assert.deepEqual(more.rules, ["mine", "both", "obey"]);
   assert.deepEqual(
     more.agents.map((a) => a.name),
-    ["Default", "Me", "Me (imported)", "Me (imported 2)"],
+    ["Default", "Me", "Me (imported)", "me (imported 2)"],
   );
   assert.deepEqual(more.agents[1], current.agents[1]);
   assert.equal(more.activeAgent, "Me");
   assert.deepEqual(
     more.prompts.map((p) => p.name),
     ["fix", "fix (imported)", "fix (imported 2)"],
+  );
+});
+
+test("importing the same workspace again adds nothing", () => {
+  const file = JSON.stringify({
+    files: {},
+    rules: ["obey"],
+    agents: [
+      { name: "Me", prompt: "theirs", model: "" },
+      { name: "New", prompt: "n", model: "" },
+    ],
+    prompts: [{ name: "fix", prompt: "Break" }],
+  });
+  const none = { rules: [], agents: [], prompts: [] };
+  const mine = {
+    ...defaults(),
+    // Another order of the same fields is the same content.
+    agents: [{ model: "", prompt: "p", name: "Me" }],
+    prompts: [{ prompt: "Fix", name: "fix", description: "" }],
+  };
+  const { extras } = importWorkspace(file, mine);
+  const once = addExtras(mine, extras);
+  assert.deepEqual(
+    once.agents.map((a) => a.name),
+    ["Me", "Me (imported)", "New"],
+  );
+  assert.deepEqual(importWorkspace(file, once).extras, none);
+  assert.deepEqual(addExtras(once, extras), once);
+
+  // Also when it took the second free name, and when it comes back exported.
+  const second = {
+    ...mine,
+    agents: [
+      ...mine.agents,
+      { name: "Me (imported)", prompt: "else", model: "" },
+      { name: "Me (imported 2)", prompt: "theirs", model: "" },
+    ],
+  };
+  assert.deepEqual(
+    importWorkspace(file, second).extras.agents.map((a) => a.name),
+    ["New"],
+  );
+  const back = importWorkspace(exportWorkspace(once), {
+    ...mine,
+    agents: [{ name: "Me", prompt: "theirs", model: "" }],
+  });
+  assert.deepEqual(
+    back.extras.agents.map(({ prompt }) => prompt),
+    ["p", "n"],
   );
 });
 

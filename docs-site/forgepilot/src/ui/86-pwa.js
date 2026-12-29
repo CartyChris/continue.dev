@@ -27,25 +27,29 @@ function pwaInstallHelp() {
   });
 }
 
+/* Listens from the start: the news may come while the page still loads. */
+try {
+  on(navigator.serviceWorker, "message", (event) => {
+    if (event.data?.type !== "forgepilot-new-version") return;
+    toast("New version ready", {
+      action: "Reload",
+      run: async () => {
+        await save(true);
+        location.reload();
+      },
+    });
+  });
+} catch (_) {
+  // A closed-off frame may not even look at navigator.serviceWorker.
+}
 const pwaCheckEvery = 30 * 60 * 1000;
 async function pwaStart() {
   const local = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$)/;
   if (!navigator.serviceWorker) return;
   if (location.protocol !== "https:" && !local.test(location.origin)) return;
   try {
-    const worker = navigator.serviceWorker;
-    const registration = await worker.register("sw.js");
-    on(worker, "message", (event) => {
-      if (event.data?.type !== "forgepilot-new-version") return;
-      toast("New version ready", {
-        action: "Reload",
-        run: async () => {
-          await save(true);
-          location.reload();
-        },
-      });
-    });
-    // The page is always loaded fresh, but an installed app stays open for days.
+    const registration = await navigator.serviceWorker.register("sw.js");
+    // An installed app stays open for days.
     let checked = Date.now();
     on(document, "visibilitychange", () => {
       if (document.visibilityState !== "visible") return;

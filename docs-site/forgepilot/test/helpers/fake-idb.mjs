@@ -1,5 +1,6 @@
 // A tiny indexedDB: one store, enough for the app, with faults on request.
 // faults: { open, get, put, clear } hold an Error to fail with, or "hang".
+// As in WebKit, a transaction has no `error` yet when its request fails.
 export function fakeIndexedDB(records = new Map(), faults = {}) {
   const settle = (request, work) => {
     queueMicrotask(() => {
@@ -18,8 +19,24 @@ export function fakeIndexedDB(records = new Map(), faults = {}) {
     if (fault instanceof Error) throw fault;
   };
   let opened = 0;
+  const connections = new Set();
+  const failed = (tx, fault) => {
+    tx.onerror?.({ target: { error: fault } });
+    tx.error = fault;
+    tx.onabort?.({ target: tx });
+  };
   return {
-    deleteDatabase() {},
+    // Waits, as the real one does, for every connection to be closed.
+    deleteDatabase() {
+      const request = {};
+      queueMicrotask(() => {
+        for (const db of [...connections]) db.onversionchange?.();
+        if (connections.size) return;
+        records.clear();
+        request.onsuccess?.();
+      });
+      return request;
+    },
     records,
     faults,
     get opened() {
@@ -32,21 +49,18 @@ export function fakeIndexedDB(records = new Map(), faults = {}) {
         check("open");
         opened += 1;
         let closed = false;
-        return {
+        const db = {
           createObjectStore() {},
           close() {
             closed = true;
-          },
-          // The system closes connections of an app in the background.
-          drop() {
-            closed = true;
+            connections.delete(db);
           },
           transaction() {
             if (closed || faults.dropped) {
               faults.dropped = false;
               throw new DOMException("closing", "InvalidStateError");
             }
-            const tx = {};
+            const tx = { error: null };
             tx.objectStore = () => ({
               get: (key) =>
                 settle({}, () => {
@@ -57,8 +71,7 @@ export function fakeIndexedDB(records = new Map(), faults = {}) {
                 queueMicrotask(() => {
                   const fault = faults.put;
                   if (fault && !(fault.max && value.length <= fault.max)) {
-                    tx.error = fault;
-                    tx.onerror?.();
+                    failed(tx, fault);
                   } else {
                     records.set(key, value);
                     tx.oncomplete?.();
@@ -68,8 +81,7 @@ export function fakeIndexedDB(records = new Map(), faults = {}) {
               clear() {
                 queueMicrotask(() => {
                   if (faults.clear) {
-                    tx.error = faults.clear;
-                    tx.onerror?.();
+                    failed(tx, faults.clear);
                   } else {
                     records.clear();
                     tx.oncomplete?.();
@@ -80,6 +92,8 @@ export function fakeIndexedDB(records = new Map(), faults = {}) {
             return tx;
           },
         };
+        connections.add(db);
+        return db;
       });
     },
   };

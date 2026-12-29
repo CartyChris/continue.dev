@@ -102,8 +102,9 @@ async function wsAskGhost() {
       maxTokens: 160,
       record: false,
     });
-  } catch (_) {
-    // A missing suggestion is not worth a message.
+  } catch (error) {
+    // A missing suggestion is not worth a message, but it may have a cost.
+    answer = { model: error.model, cost: error.cost };
   }
   // It has to be paid, also when nobody is waiting for it any more.
   if (answer?.cost) {

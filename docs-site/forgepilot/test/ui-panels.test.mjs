@@ -932,7 +932,7 @@ uiTest("settings are the same after a reload", {}, async (page) => {
   page.set("#temperature", "9");
   assert.equal(page.$("#temperature").value, "2");
   page.set("#maxTokens", "");
-  assert.equal(page.$("#maxTokens").value, "2048");
+  assert.equal(page.$("#maxTokens").value, "8192");
   page.set("#spendLimit", "1.5");
   page.set("#themePref", "light");
   page.set("#retention", "forever");
@@ -951,7 +951,7 @@ uiTest("settings are the same after a reload", {}, async (page) => {
   });
   const value = (id) => next.$(id).value;
   assert.equal(value("#temperature"), "2");
-  assert.equal(value("#maxTokens"), "2048");
+  assert.equal(value("#maxTokens"), "8192");
   assert.equal(value("#spendLimit"), "1.5");
   assert.equal(value("#themePref"), "light");
   assert.equal(value("#retention"), "forever");

@@ -162,6 +162,29 @@ pageTest("Stop keeps what was written", async (open) => {
   });
 });
 
+pageTest("a reload in the middle keeps the half answer", async (open) => {
+  const page = await open();
+  server.replies.push({ content: "Half an answer", gate: never });
+  await send(page, "Talk for a long time");
+  await saidInChat(page, /Half an answer/);
+  await untilSaved(page, "the half answer", ({ sessions }) => {
+    const last = sessions[0]?.messages.at(-1);
+    return last?.live && last.content === "Half an answer";
+  });
+
+  await reload(page);
+  await showChat(page);
+  // Firefox ends the request before the page goes away, which counts as lost.
+  await saidInChat(page, /Half an answer[^]*(Interrupted|Cut off)/);
+  server.replies.push("The whole answer");
+  await page
+    .locator("#messages")
+    .getByRole("button", { name: "Try again", exact: true })
+    .click();
+  const text = await saidInChat(page, /The whole answer/);
+  assert.doesNotMatch(text, /Half an answer/);
+});
+
 pageTest("the agent reads, asks, edits and tests; Undo works", async (open) => {
   const old = "return `Welcome, ${name}!`;";
   const text = 'return "Welcome, " + name + "!";';

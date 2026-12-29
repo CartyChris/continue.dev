@@ -96,6 +96,18 @@ test("known models get only what they support", () => {
   assert.deepEqual(full.usage, { include: true });
 });
 
+test("the answer limit stays within what the model can do", () => {
+  const limit = (modelInfo) =>
+    build({ modelInfo, settings: { ...settings, maxTokens: 8192 } }).max_tokens;
+  assert.equal(limit(undefined), 8192);
+  assert.equal(limit({ context_length: 200000 }), 8192);
+  assert.equal(limit({ context_length: 8001 }), 4000);
+  const top_provider = { max_completion_tokens: 3000 };
+  assert.equal(limit({ context_length: 200000, top_provider }), 3000);
+  assert.equal(limit({ top_provider: { max_completion_tokens: null } }), 8192);
+  assert.equal(limit({ top_provider: { max_completion_tokens: "x" } }), 8192);
+});
+
 test("unknown models get everything but reasoning", () => {
   const body = build({ tools });
   assert.equal(body.top_k, 40);

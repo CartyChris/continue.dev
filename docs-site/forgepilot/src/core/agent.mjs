@@ -11,6 +11,7 @@ const AGENT_EVENTS = {
   done: "done",
   limit: "limit",
   budget: "limit",
+  cut: "limit",
   stuck: "stopped",
   stopped: "stopped",
   error: "error",
@@ -62,8 +63,9 @@ const agentSamePreview = (a, b) =>
 /**
  * Runs the model and its tools until it is done or something stops it.
  * Never rejects. Resolves to { messages, reason, text, steps, changed, error }:
- * reason is "done" | "limit" | "budget" | "stuck" | "stopped" | "error" and
- * changed lists the paths that differ from the start. onDelta takes text.
+ * reason is "done" | "limit" | "budget" | "cut" | "stuck" | "stopped" |
+ * "error" and changed lists the paths that differ from the start. onDelta
+ * takes text.
  */
 export async function runAgent(opts) {
   const { mode, call, env, policy, approve, onEvent } = opts;
@@ -128,13 +130,14 @@ export async function runAgent(opts) {
     const content = reply.text || streamed;
     if (content) text = content;
     if (content && !streamed) emit({ type: "text", delta: content });
-    const failed = aborted || reply.error;
-    const calls =
-      failed || !tools.length ? [] : agentCalls(reply.toolCalls, steps);
+    // The last call of a cut answer has lost its end, and maybe its sense.
+    const cut = reply.finishReason === "length";
+    const isUnusable = aborted || reply.error || cut || !tools.length;
+    const calls = isUnusable ? [] : agentCalls(reply.toolCalls, steps);
     if (calls.length)
       messages.push({ role: "assistant", content, tool_calls: calls });
     else if (content) messages.push({ role: "assistant", content });
-    return { aborted, error: reply.error, calls };
+    return { aborted, error: reply.error, cut, calls };
   };
 
   /** The policy, then the person. "" to go ahead, else why not. */
@@ -231,12 +234,13 @@ export async function runAgent(opts) {
       if (budget && !budget()) return end("budget");
       const last = steps >= maxSteps;
       if (!last) emit({ type: "step", step: ++steps });
-      const { aborted, error, calls } = last
+      const { aborted, error, cut, calls } = last
         ? await ask([], [{ role: "user", content: AGENT_LAST_WORD }])
         : await ask(tools);
       if (aborted) return end("stopped");
       if (error) return end("error", error);
       if (last) return end("limit");
+      if (cut) return end("cut");
       if (!calls.length) return end("done");
       let reason = "";
       for (const item of calls) {

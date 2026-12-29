@@ -1,39 +1,105 @@
 /* Workspace: search and replace in all files. */
-const wsSearch = { regex: false, exact: false, timer: 0, run: 0 };
+const wsSearch = {
+  regex: false,
+  exact: false,
+  timer: 0,
+  run: 0,
+  worker: null, // stops the last search by pattern
+};
 const wsMatches = (count) => (count === 1 ? "1 match" : `${count} matches`);
 const wsSearchOptions = () => ({
   regex: wsSearch.regex,
   caseSensitive: wsSearch.exact,
   include: $("#wsSearchInclude").value.trim() || undefined,
 });
+/* Runs in the worker, next to the functions of searchWorkerSource(). It goes
+   line by line, so that what was found is out before a line that never ends. */
+function wsWorkerRun([files, query, options, text]) {
+  postMessage({ ready: true });
+  if (text !== undefined) {
+    const {
+      changed,
+      error,
+      files: next,
+    } = replaceAll(files, query, text, options);
+    const only = changed.map(({ path }) => [path, next[path]]);
+    return { changed, error, files: Object.fromEntries(only) };
+  }
+  const end = Date.now() + 500;
+  let left = options.limit ?? 100;
+  for (const path of workspaceSelect(files)) {
+    const lines = files[path].split(/\r\n|\n|\r/);
+    for (let i = 0; i < lines.length; i += 1) {
+      if (Date.now() > end) return { truncated: true, late: true };
+      const { hits, truncated, error } = searchFiles(
+        { [path]: lines[i] },
+        query,
+        { ...options, limit: left },
+      );
+      if (error) return { error };
+      if (hits.length)
+        postMessage({ hits: hits.map((hit) => ({ ...hit, line: i + 1 })) });
+      if (truncated) return { truncated };
+      left -= hits.length;
+    }
+  }
+  return { truncated: false };
+}
+const wsWorkerSource = () => `${searchWorkerSource()}
+const wsWorkerRun = ${wsWorkerRun};
+globalThis.onmessage = ({ data }) => postMessage(wsWorkerRun(data));`;
 /**
- * searchFiles() or replaceAll() with a pattern, in a worker: some patterns
- * would keep this page busy for hours, and a worker can be stopped. Resolves to
- * what the function returns.
+ * searchFiles() with a pattern, or replaceAll() when there is a `text`, in a
+ * worker: some patterns would keep this page busy for hours, and a worker can
+ * be stopped. Resolves to what the function returns, with `late: true` when the
+ * time was up before everything was searched.
  */
-function wsInWorker(name, files, ...args) {
+function wsInWorker(all, query, { include, signal, ...options }, text) {
+  const matches = include ? globMatcher(include) : () => true;
+  const files = Object.fromEntries(
+    Object.entries(all).filter(([path]) => matches(path)),
+  );
   return new Promise((resolve) => {
-    const code = new Blob([searchWorkerSource()], { type: "text/javascript" });
+    const code = new Blob([wsWorkerSource()], { type: "text/javascript" });
     const url = URL.createObjectURL(code);
+    const hits = [];
     let worker = null;
-    const end = (result) => {
+    let timer = 0;
+    const end = ({ files: next, ...result }) => {
       clearTimeout(timer);
+      if (worker) worker.onmessage = worker.onerror = null;
       worker?.terminate();
       URL.revokeObjectURL(url);
-      resolve(result);
+      resolve({ hits, changed: [], files: { ...all, ...next }, ...result });
     };
-    const fail = (error) => end({ hits: [], files, changed: [], error });
-    const timer = setTimeout(
-      () => fail("That pattern takes too long. Make it simpler."),
-      800,
-    );
+    const fail = (error) => end({ error });
     const broken = () =>
       fail("Patterns do not work in this browser. Search for plain text.");
+    // Starting takes a while on a slow phone or with many files.
+    timer = setTimeout(
+      () =>
+        fail(
+          "The search could not start. Try again, or search in fewer files.",
+        ),
+      8000,
+    );
+    signal?.addEventListener("abort", () => end({}));
     try {
       worker = new Worker(url);
-      worker.onmessage = ({ data }) => end(data);
+      worker.onmessage = ({ data }) => {
+        if (data.hits) hits.push(...data.hits);
+        else if (!data.ready) end(data);
+        else {
+          clearTimeout(timer);
+          // It ends by itself after 500 ms, unless one line keeps it busy.
+          timer = setTimeout(() => {
+            if (hits.length) end({ truncated: true, late: true });
+            else fail("That pattern takes too long. Make it simpler.");
+          }, 800);
+        }
+      };
       worker.onerror = broken;
-      worker.postMessage([name, files, ...args]);
+      worker.postMessage([files, query, options, text]);
     } catch (_) {
       broken();
     }
@@ -41,7 +107,7 @@ function wsInWorker(name, files, ...args) {
 }
 /** For the agent: searchFiles() with a pattern. */
 const wsSearchRegex = (files, query, options) =>
-  wsInWorker("searchFiles", files, query, { ...options, regex: true });
+  wsInWorker(files, query, { ...options, regex: true });
 
 /** The line of a hit, cut to the part around it, with the match marked. */
 function wsHitText(hit, query) {
@@ -65,6 +131,7 @@ async function wsRunSearch() {
   clearTimeout(wsSearch.timer);
   wsSearch.run += 1;
   const { run } = wsSearch;
+  wsSearch.worker?.abort();
   const query = $("#wsSearchText").value;
   const list = $("#wsResults");
   const note = $("#wsSearchNote");
@@ -76,9 +143,11 @@ async function wsRunSearch() {
   const options = { ...wsSearchOptions(), limit: 300 };
   // A mistake in a pattern is told at once.
   const { error: mistake } = searchFiles({}, query, options);
-  const { hits, truncated, error } =
+  wsSearch.worker = new AbortController();
+  const { signal } = wsSearch.worker;
+  const { hits, truncated, late, error } =
     options.regex && !mistake
-      ? await wsSearchRegex(state.files, query, options)
+      ? await wsSearchRegex(state.files, query, { ...options, signal })
       : searchFiles(state.files, query, options);
   if (run !== wsSearch.run) return;
   if (error) {
@@ -91,11 +160,13 @@ async function wsRunSearch() {
     groups.set(hit.path, [...(groups.get(hit.path) || []), hit]);
   note.textContent = !hits.length
     ? truncated
-      ? "That search took too long. Try a simpler one."
+      ? "The search ran out of time. Search in fewer files."
       : "Nothing found."
-    : truncated
-      ? `The first ${wsMatches(hits.length)}. Narrow the search to see the rest.`
-      : `${wsMatches(hits.length)} in ${plural(groups.size, "file")}.`;
+    : late
+      ? `${wsMatches(hits.length)} so far. The search ran out of time, so there may be more.`
+      : truncated
+        ? `The first ${wsMatches(hits.length)}. Narrow the search to see the rest.`
+        : `${wsMatches(hits.length)} in ${plural(groups.size, "file")}.`;
   list.replaceChildren(
     ...[...groups].map(([path, found]) =>
       make(
@@ -133,7 +204,7 @@ async function wsReplaceEverywhere() {
   const options = wsSearchOptions();
   const plan = (files) =>
     options.regex
-      ? wsInWorker("replaceAll", files, query, text, options)
+      ? wsInWorker(files, query, options, text)
       : replaceAll(files, query, text, options);
   let first = plan(state.files);
   if (options.regex) first = await first;

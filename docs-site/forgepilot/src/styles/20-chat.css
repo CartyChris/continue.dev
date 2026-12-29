@@ -300,6 +300,10 @@ body[data-theme="light"] .md a {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.code-open {
+  flex: none;
+  padding: 0 12px;
+}
 .code-btn {
   flex: none;
   min-width: 44px;

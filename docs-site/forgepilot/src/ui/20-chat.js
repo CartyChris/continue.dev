@@ -20,6 +20,23 @@ function chatChange(id, change) {
   }
 }
 
+/** Change the messages of one chat, and add what they cost. */
+function chatMessages(id, change, { cost = 0, at } = {}) {
+  chatChange(id, (all) => ({
+    ...all,
+    sessions: all.sessions.map((session) =>
+      session.id === id
+        ? {
+            ...session,
+            messages: change(session.messages),
+            cost: session.cost + cost,
+            updatedAt: at ?? session.updatedAt,
+          }
+        : session,
+    ),
+  }));
+}
+
 /* ---------- the panel ---------- */
 function openAssistant(open = true) {
   const panel = $("#assistantPanel");
@@ -117,10 +134,11 @@ function chatPlace(box, nodes) {
     else box.insertBefore(node, at);
 }
 /** Draw Markdown again, but only from the first block that is different. */
-function chatMarkdown(box, text) {
+function chatMarkdown(box, text, live) {
   const next = document.createElement("div");
   next.innerHTML = renderMarkdown(text, {
     actions: true,
+    live,
     highlight: highlightCode,
   });
   const old = [...box.childNodes];
@@ -203,7 +221,7 @@ function chatAnswerView() {
       notes,
       list.filter((step) => !chatIsStep(step)).map(chatStepNode),
     );
-    if (content || !waiting) chatMarkdown(body, content);
+    if (content || !waiting) chatMarkdown(body, content, waiting);
     else
       body.replaceChildren(
         make(
@@ -281,12 +299,21 @@ function chatMessageNode(message) {
 }
 
 /* ---------- notices: shown, never sent, gone after a reload ---------- */
-const chatNotices = new Map(); // chat id -> [{ after, node, error }]
+const chatNotices = new Map(); // chat id -> [{ after, node, attempt }]
+/** What is drawn as a message; one that is being written is drawn by itself. */
 const chatVisible = (session) =>
   (session?.messages || []).filter(
-    ({ role }) => role === "user" || role === "assistant",
+    ({ role, live }) => !live && (role === "user" || role === "assistant"),
   );
-function chatNotice(id, text, { buttons = [], error = false } = {}) {
+/**
+ * `after`: the message it goes under, else the newest. `attempt`: it is about an
+ * answer, and goes away when that is asked for again.
+ */
+function chatNotice(
+  id,
+  text,
+  { buttons = [], error = false, attempt = error, after } = {},
+) {
   const node = make(
     "div",
     {
@@ -310,8 +337,11 @@ function chatNotice(id, text, { buttons = [], error = false } = {}) {
         ),
       ),
     );
-  const after = chatVisible(chatSession(id)).at(-1) ?? null;
-  const list = [...(chatNotices.get(id) || []), { after, node, error }];
+  const place = after ?? chatVisible(chatSession(id)).at(-1) ?? null;
+  const list = [
+    ...(chatNotices.get(id) || []),
+    { after: place, node, attempt },
+  ];
   chatNotices.set(id, list.slice(-20));
   render("chat");
 }
@@ -325,14 +355,103 @@ function addNotice(text, { action, run } = {}) {
   chatNotice(chatRunning ?? state.sessionId, text, { buttons });
 }
 
-/** Errors belong to an answer that is being asked for again. */
-function chatForgetErrors(id) {
+function chatForgetAttempt(id) {
   const list = chatNotices.get(id) || [];
   chatNotices.set(
     id,
-    list.filter((notice) => !notice.error),
+    list.filter((notice) => !notice.attempt),
   );
 }
+
+/* ---------- answers that did not make it ----------
+   While an answer is written, a copy of it is in the chat, marked `live`, with
+   the messages it is to replace as `earlier`. After a reload it is no longer
+   live, but says "Interrupted" (see stateMessages). */
+/**
+ * Put the `earlier` messages of `message` back in its place. When it answered a
+ * changed message, that one makes room too. Answers what a notice can offer:
+ * retry() asks once more, keep() takes `part`, what had arrived, after all.
+ */
+function chatGiveBack(id, message, part) {
+  const { earlier } = message;
+  let sent = null;
+  chatMessages(id, (all) => {
+    const at = all.indexOf(message);
+    if (earlier[0].role === "user") sent = all[at - 1] ?? null;
+    return all.toSpliced(sent ? at - 1 : at, sent ? 2 : 1, ...earlier);
+  });
+  const keep = () => {
+    chatMessages(id, (all) => {
+      const at = all.indexOf(earlier[0]);
+      return at < 0 ? all : all.toSpliced(at, earlier.length, part);
+    });
+    chatForgetAttempt(id);
+    const move = (notice) =>
+      notice.after === earlier.at(-1) ? { ...notice, after: part } : notice;
+    chatNotices.set(id, chatNotices.get(id).map(move));
+    render("chat", "side");
+  };
+  return {
+    retry: sent
+      ? (options) => chatResend(sent, earlier[0], options)
+      : chatRetry,
+    keep: part && keep,
+  };
+}
+const chatKeepButton = (keep) =>
+  keep ? [{ label: "Keep this instead", run: keep }] : [];
+/** The start of an answer that made way, so that "this" means something. */
+function chatQuote({ content }) {
+  const text = content.trim().replace(/\s+/g, " ");
+  if (!text) return "";
+  return `\nWhat had arrived: "${text.slice(0, 120)}${text.length > 120 ? "…" : ""}"`;
+}
+/** After a reload: say what was interrupted, and give back what it replaced. */
+function chatRecover() {
+  for (const { id, messages } of state.sessions)
+    for (const message of messages) {
+      const { earlier, ...part } = message;
+      let after = message;
+      if (earlier) {
+        const hasPart = part.content || part.tools?.some(chatIsStep);
+        if (earlier[0].role === "user" && hasPart) {
+          after = part;
+          chatMessages(id, (all) => all.with(all.indexOf(message), part));
+        } else {
+          after = earlier.at(-1);
+          const isEdit = earlier[0].role === "user";
+          const { retry, keep } = chatGiveBack(id, message, hasPart && part);
+          chatNotice(
+            id,
+            isEdit
+              ? "Your changed message was interrupted before an answer came, so the messages you had are back."
+              : `The new answer was interrupted, so the earlier one is back.${chatQuote(part)}`,
+            {
+              after,
+              attempt: true,
+              buttons: [
+                { label: "Try again", run: () => retry() },
+                ...chatKeepButton(keep),
+              ],
+            },
+          );
+        }
+      }
+      if (message.run && changesLeft(message.run).length)
+        agentUiTellChanges(id, message.run, after);
+    }
+}
+when("boot", chatRecover);
+// The page can be closed for good from here on.
+const chatKeepLive = () => {
+  if (!chatLive) return;
+  chatLive.keep();
+  save(true);
+};
+on(document, "visibilitychange", () => {
+  if (document.visibilityState === "hidden") chatKeepLive();
+});
+on(window, "pagehide", chatKeepLive);
 
 /* ---------- the reply that is being written ---------- */
 let chatLive = null;
@@ -343,7 +462,9 @@ const chatSay = (text) => {
  * Show a reply while it arrives. It belongs to the chat that is open now (or
  * `chat`, an id), and is saved there by finish() or fail(), wherever the person
  * is by then.
- * `previous`: messages this reply replaces; they come back if nothing arrives.
+ * `previous`: messages this reply replaces; they come back if it fails or is
+ * stopped. When they start with a message of the person, which was changed,
+ * they come back only if nothing arrived.
  */
 function startReply({ model = "", previous = [], chat } = {}) {
   chatLive?.finish({ stopped: true });
@@ -353,9 +474,42 @@ function startReply({ model = "", previous = [], chat } = {}) {
   let text = "";
   let reasoning = "";
   let tools = [];
+  let ran = null; // what an agent changed, for Undo after a reload
   let done = false;
   let waiting = false;
   let slow = 0;
+  let keeping = 0;
+
+  const made = (content, steps, { cost, model: used = model } = {}) => {
+    const message = { role: "assistant", content, at: Date.now() };
+    if (used) message.model = used;
+    if (cost) message.cost = cost;
+    if (reasoning) message.reasoning = reasoning;
+    if (steps.length) message.tools = steps;
+    return message;
+  };
+  const isLive = ({ live }) => live;
+  /** Put `messages` in the place of the copy that is being written. */
+  const put = (messages, more) =>
+    chatMessages(
+      sessionId,
+      (all) => {
+        const at = all.findIndex(isLive);
+        const next =
+          at < 0 ? [...all, ...messages] : all.toSpliced(at, 1, ...messages);
+        return next.slice(-200);
+      },
+      more,
+    );
+  const keep = () => {
+    clearTimeout(keeping);
+    keeping = 0;
+    if (done) return;
+    const copy = { ...made(text, tools), live: true };
+    if (previous.length) copy.earlier = previous;
+    if (ran) copy.run = ran;
+    put([copy]);
+  };
 
   const draw = () => {
     const started = performance.now();
@@ -374,9 +528,18 @@ function startReply({ model = "", previous = [], chat } = {}) {
     if (slow > 10) setTimeout(run, slow * 4);
     else requestAnimationFrame(run);
   };
-  const settle = (content, extra, mark) => {
+  const touched = () => {
+    keeping ||= setTimeout(keep, 2000);
+    drawSoon();
+  };
+  const close = () => {
     done = true;
+    clearTimeout(keeping);
     if (chatLive === reply) chatLive = null;
+  };
+  /** `mark`: why the answer is not whole. Answers what a notice can offer. */
+  const settle = (content, extra, mark) => {
+    close();
     const steps = [
       ...tools.map((step) =>
         step.state === "running" ? { ...step, state: "stopped" } : step,
@@ -384,26 +547,22 @@ function startReply({ model = "", previous = [], chat } = {}) {
       ...(mark ? [{ state: "note", title: mark }] : []),
     ];
     const isEmpty = !content && !tools.length;
-    if (isEmpty && reply.previous.length)
-      chatChange(sessionId, (all) => ({
-        ...all,
-        sessions: all.sessions.map((session) =>
-          session.id === sessionId
-            ? { ...session, messages: [...session.messages, ...reply.previous] }
-            : session,
-        ),
-      }));
-    else if (!isEmpty || extra.stopped) {
-      const message = { role: "assistant", content };
-      if (extra.model) message.model = extra.model;
-      if (extra.cost) message.cost = extra.cost;
-      if (reasoning) message.reasoning = reasoning;
-      if (steps.length) message.tools = steps;
-      chatChange(sessionId, (all) => appendMessage(all, message));
-      const saved = chatSession(sessionId)?.messages.at(-1);
-      if (saved && view.think.open)
-        chatMessageNode(saved).querySelector(".chat-think").open = true;
-    }
+    const message = made(content, steps, extra);
+    const all = (
+      chatSession(sessionId) ??
+      (chatRemoved?.session.id === sessionId ? chatRemoved.session : null)
+    )?.messages;
+    const copy = all?.find(isLive);
+    const isEdit = copy?.earlier?.[0].role === "user";
+    const more = { cost: extra.counted ? 0 : extra.cost, at: message.at };
+    let offer = { retry: chatRetry, keep: null, isBack: false };
+    if (copy?.earlier && (isEmpty || (mark && !isEdit))) {
+      offer = chatGiveBack(sessionId, copy, isEmpty ? null : message);
+      Object.assign(offer, { isBack: true, isEdit, message });
+      chatMessages(sessionId, (messages) => messages, more);
+    } else put(isEmpty && !extra.stopped ? [] : [message], more);
+    if (view.think.open)
+      chatMessageNode(message).querySelector(".chat-think").open = true;
     render("chat", "side");
     const session = chatSession(sessionId);
     if (session && state.sessionId !== sessionId)
@@ -411,6 +570,7 @@ function startReply({ model = "", previous = [], chat } = {}) {
         action: "Open",
         run: () => openChat(sessionId),
       });
+    return offer;
   };
 
   /** Use the caller's list of steps, but keep the notes. */
@@ -428,15 +588,21 @@ function startReply({ model = "", previous = [], chat } = {}) {
     previous,
     node: view.node,
     draw,
+    keep,
     text(delta) {
       if (done || !delta) return;
       text += delta;
-      drawSoon();
+      touched();
     },
     reasoning(delta) {
       if (done || !delta) return;
       reasoning += delta;
-      drawSoon();
+      touched();
+    },
+    /** The files an agent changed so far: saved at once, with those files. */
+    changed(run) {
+      ran = run;
+      keep();
     },
     tool({ id, title, state: progress = "running", detail }) {
       if (done) return;
@@ -448,36 +614,88 @@ function startReply({ model = "", previous = [], chat } = {}) {
         step.detail = long.length > 4000 ? `${long.slice(0, 4000)}…` : long;
       if (old && chatStepNode(old).open) chatStepNode(step).open = true;
       tools = old ? tools.with(at, step) : [...tools, step];
-      drawSoon();
+      touched();
     },
     note(words) {
       if (done) return;
       tools = [...tools, { state: "note", title: String(words) }];
-      drawSoon();
+      touched();
     },
-    finish({ text: final, cost, model: used, stopped, tools: list } = {}) {
+    /** `counted`: callModel has already added the cost to the chat. */
+    finish({
+      text: final,
+      cost,
+      counted,
+      model: used,
+      stopped,
+      tools: list,
+    } = {}) {
       if (done) return;
       take(list);
-      const extra = { cost, model: used || model, stopped };
-      settle(final || text, extra, stopped && "Stopped");
+      const extra = { cost, counted, model: used || model, stopped };
+      const { isBack, isEdit, retry, keep, message } = settle(
+        final || text,
+        extra,
+        stopped && "Stopped",
+      );
       chatSay(stopped ? "Stopped" : "The answer is ready");
+      if (!stopped || !isBack || (!isEdit && !keep)) return;
+      chatNotice(
+        sessionId,
+        isEdit
+          ? "Stopped before an answer came, so the messages you had are back."
+          : `The new answer was stopped, so the earlier one is back.${chatQuote(message)}`,
+        {
+          attempt: true,
+          buttons: isEdit
+            ? [{ label: "Try again", run: () => retry() }]
+            : chatKeepButton(keep),
+        },
+      );
     },
-    /** What had arrived is kept; `buttons` go next to Try again. */
+    /**
+     * What had arrived is kept, or offered where an earlier answer comes back.
+     * `buttons` go next to Try again; their run gets retry(options).
+     */
     fail(
-      message,
+      words,
       partial,
-      { cost, model: used, tools: list, buttons = [] } = {},
+      { cost, counted, model: used, tools: list, buttons = [] } = {},
     ) {
       if (done) return;
       take(list);
-      settle(partial || text, { cost, model: used || model }, "Cut off");
-      chatNotice(sessionId, message, {
+      const extra = { cost, counted, model: used || model };
+      const { retry, keep, isEdit, message } = settle(
+        partial || text,
+        extra,
+        "Cut off",
+      );
+      let back = "";
+      if (keep) back = `\nThe earlier answer is back.${chatQuote(message)}`;
+      else if (isEdit)
+        back =
+          "\nThe messages you had are back. Try again sends the changed one.";
+      chatNotice(sessionId, words + back, {
         error: true,
-        buttons: [{ label: "Try again", run: chatRetry }, ...buttons],
+        buttons: [
+          { label: "Try again", run: () => retry() },
+          ...chatKeepButton(keep),
+          ...buttons.map(({ label, run }) => ({
+            label,
+            run: () => run(retry),
+          })),
+        ],
       });
       chatSay("");
     },
+    /** Leave without a trace: another reply takes over, `previous` too. */
+    drop() {
+      if (done) return;
+      close();
+      put([]);
+    },
   };
+  keep();
   chatLive = reply;
   chatStick = true;
   chatSay("Writing an answer");
@@ -597,9 +815,38 @@ async function chatCodeAction(button) {
       });
   } else if (action === "apply") {
     const path = normalizePath(block.dataset.file) ?? (await chatAskFile());
-    if (path)
+    if (!path) return;
+    const answer = await chatAskPart(path, code);
+    if (answer === "review")
       await proposeChange({ path, content: code, label: "From the chat" });
+    else if (answer === "whole") {
+      // Arena and Research have answers that the chat does not know.
+      const about = button.closest("#messages")
+        ? "with your change"
+        : `with this change:\n\n${changesBlock(path, code)}\n\nPut it`;
+      sendPrompt(
+        `Give me the complete new text of ${path} ${about} in one code block that names the file. Leave nothing out.`,
+        { mode: "chat", items: [{ kind: "file", id: path }], images: [] },
+      );
+    }
   }
+}
+/** Models show a part of a file and name it: "review", "whole" or null. */
+async function chatAskPart(path, code) {
+  const before = changesNow(path);
+  if (before === null) return "review";
+  const total = changesLines(before).length;
+  const { removed } = diffStat(before, changesFit(code, before));
+  if (total < 10 || removed <= total * 0.4) return "review";
+  return ask({
+    title: "This looks like a part of the file",
+    body: `${approvalName(path)} has ${total} lines, and this code would take the place of ${removed} of them.`,
+    buttons: [
+      { label: "Cancel", value: null },
+      { label: "Review anyway", value: "review" },
+      { label: "Ask for the whole file", value: "whole", kind: "primary" },
+    ],
+  });
 }
 function chatBranch(message) {
   const { title, messages } = currentSession(state);
