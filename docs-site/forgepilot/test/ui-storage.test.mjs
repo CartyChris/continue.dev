@@ -338,3 +338,10 @@ for (const [name, userAgent, wanted] of [
     assert.deepEqual(page.errors, []);
     page.close();
   });
+
+test("a store that will not open is not reported as deleted", async () => {
+  const page = await start(undefined, { seed: { "forgepilot-store": "idb" } });
+  await assert.rejects(page.app.run("panelDeleteAll()"), /could not be opened/);
+  assert.equal(page.window.localStorage.getItem("forgepilot-store"), "idb");
+  page.close();
+});

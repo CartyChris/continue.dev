@@ -20849,6 +20849,14 @@ function decodeText(bytes) {
         store.timer = 0;
         // Another tab stops saving first, or it would write its copy back.
         await takeStore();
+        if (!store.db && localGet(storeMarker) === "idb") {
+          // It did not open at the start. Saying "deleted" would not be true.
+          store.db = await openStore();
+          if (!store.db) {
+            store.readOnly = wasReadOnly;
+            throw new Error("The saved work could not be opened.");
+          }
+        }
         if (store.db) {
           try {
             await idbWrite((kv) => kv.clear());
