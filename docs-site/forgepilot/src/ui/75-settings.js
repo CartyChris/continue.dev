@@ -60,7 +60,15 @@ for (const [id, name] of Object.entries(panelNumbers)) {
 for (const [id, name] of Object.entries(panelChoices))
   on(id, "change", ({ target }) => panelSetting(name, target.value));
 for (const [id, name] of Object.entries(panelSwitches))
-  on(id, "change", ({ target }) => panelSetting(name, target.checked));
+  on(id, "change", async ({ target }) => {
+    const { checked } = target;
+    if (name === "previewNetwork" && checked) {
+      // Nothing changes until the person has said yes.
+      target.checked = false;
+      if (!(await askPreviewNetwork())) return;
+    }
+    panelSetting(name, checked);
+  });
 for (const [id, role] of Object.entries(panelModelPicks))
   on(id, "change", ({ target }) => panelPickModel(role, target.value));
 

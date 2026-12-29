@@ -272,6 +272,22 @@ test("code blocks: copy, apply to the named file, ask for a file, insert", async
   page.click("dialog .primary");
   await page.until(() => page.calls("proposeChange").length === 4);
   assert.equal(page.calls("proposeChange").at(-1)[1].path, "lib/new.js");
+  // A new file cannot take a name that is in use.
+  for (const [name, reason] of [
+    ["src/app.js", /src\/app\.js already exists\./],
+    ["src/APP.js", /src\/app\.js already exists, and a name may not differ/],
+    ["src", /src is a folder\./],
+    ["../x.js", /That name cannot be used\./],
+  ]) {
+    page.click(button(1, "apply"));
+    await page.tick();
+    page.$("dialog select").value = "";
+    page.type("dialog input", name);
+    page.click("dialog .primary");
+    await page.tick(5);
+    assert.match(page.$("#toast").textContent, reason);
+    assert.equal(page.calls("proposeChange").length, 4, name);
+  }
 });
 
 test("code buttons work outside the chat too", async (t) => {

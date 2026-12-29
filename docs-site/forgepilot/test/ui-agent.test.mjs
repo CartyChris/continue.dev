@@ -17,6 +17,7 @@ async function runCode({ path, code }) {
   globalThis.ranCode = { path, code };
   return "log: 42";
 }
+function wsKeepPreview(from, to, change) { change(); }
 async function checkFile(path) { return "No problems in " + path; }
 `;
 // Without a real browser, the workspace part waits seconds for its sandbox.
@@ -632,6 +633,31 @@ test("undo after a run brings back deleted and renamed files", async () => {
   await page.end();
 });
 
+if (!parted)
+  test("the preview follows a file the agent renames", async () => {
+    const page = await start({
+      answers: [
+        call(["rename_file", { from: "index.html", to: "home.html" }]),
+        say("Done"),
+      ],
+      files: { "index.html": "<h1>Home</h1>\n", "keep.txt": "keep\n" },
+      active: "keep.txt",
+      settings: { toolPolicy: { read: "auto", write: "auto", run: "ask" } },
+    });
+    page.app.run('openPreview("index.html")');
+    await agent(page).done;
+    assert.deepEqual(Object.keys(page.files()).sort(), [
+      "home.html",
+      "keep.txt",
+    ]);
+    assert.equal(page.$(".ws-preview-title").textContent, "home.html");
+    const frame = page.$(".ws-frame");
+    assert.equal(frame.getAttribute("title"), "Preview of home.html");
+    assert.ok(frame.getAttribute("srcdoc").includes("Home"));
+    page.app.run("closePreview()");
+    await page.end();
+  });
+
 /* ---------- the sheet and hostile names ---------- */
 test("names and content in the sheet are only ever text", async () => {
   const path = "a</scr" + "ipt><img src=x onerror=alert(1)>.js";
@@ -972,6 +998,21 @@ test("a proposal that no longer fits changes nothing", async () => {
   assert.match(page.card(), /-MINE/);
   page.click("#acceptDiff");
   assert.equal(page.files()["a.txt"], far({ 25: "LATE" }));
+  await page.end();
+});
+
+test("a proposal is refused when its name clashes with a file", async () => {
+  const page = await start();
+  for (const [path, reason] of [
+    ["SRC/App.js", /src\/app\.js already exists, and a name may not differ/],
+    ["src", /src is a folder\./],
+    ["keep.txt/a.js", /keep\.txt is a file, so it cannot hold other files\./],
+  ]) {
+    assert.equal(propose(page, { path, content: "1" }), false, path);
+    assert.match(page.$("#toast").textContent, reason);
+  }
+  assert.equal(page.app.state.pendingDiff, null);
+  assert.equal(propose(page, { path: "keep.txt", content: "new" }), true);
   await page.end();
 });
 

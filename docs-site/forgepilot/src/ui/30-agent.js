@@ -259,8 +259,13 @@ async function agentUiRun({ content, reply, task, provider, mode }) {
           snapshot(label);
           point = state.checkpoints.at(-1)?.id;
         }
-        const moved = tool === "rename_file" && state.active === paths[0];
-        setFiles(next, moved ? { active: paths[1] } : {});
+        if (tool !== "rename_file") {
+          setFiles(next);
+          return;
+        }
+        const [from, to] = paths;
+        const active = state.active === from ? to : state.active;
+        wsKeepPreview(from, to, () => setFiles(next, { active }));
       },
       runCode,
       checkFile,

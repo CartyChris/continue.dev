@@ -410,12 +410,7 @@ const wsAskNetwork = make(
     class: "secondary",
     text: "Always",
     onclick: async () => {
-      const yes = await askConfirm(
-        "Allow internet in every preview?",
-        "Any page you preview could then send what it can see to any address.",
-        "Always allow",
-      );
-      if (!yes) return;
+      if (!(await askPreviewNetwork())) return;
       wsSet("previewNetwork", true);
       if (wsPreview.entry) wsLoadPreview();
     },
@@ -655,6 +650,13 @@ function wsPreviewChanged() {
     if (wsBuildPreview(wsPreview.current.token).html !== wsPreview.html)
       wsLoadPreview();
   }, 600);
+}
+/** `change` renames a file; a preview of it goes on under the new name. */
+function wsKeepPreview(from, to, change) {
+  const isShown = wsPreview.entry === from && wsPreviewKind(to);
+  if (isShown) wsPreview.entry = to;
+  change();
+  if (isShown) wsLoadPreview();
 }
 /** Another page was opened in the editor beside the preview: show that one. */
 function wsFollowPreview() {

@@ -570,14 +570,14 @@ async function chatAskFile() {
       {
         label: "Continue",
         kind: "primary",
-        value: () => list.value || name.value,
+        value: () => ({ path: list.value || name.value, isNew: !list.value }),
       },
     ],
   });
   if (answer === null) return null;
-  const path = normalizePath(answer);
-  if (!path) toast("That is not a usable file name.");
-  return path;
+  const clash = answer.isNew ? pathClash(state.files, answer.path) : null;
+  if (clash) toast(clash, { long: true });
+  return clash ? null : normalizePath(answer.path);
 }
 async function chatCodeAction(button) {
   const block = button.closest(".code-block");

@@ -141,8 +141,11 @@ function changesOpen() {
 /** Review `content` as the new text of `path`. False when there is nothing to. */
 function proposeChange({ path, content, label }) {
   const clean = normalizePath(path);
-  if (clean === null) {
-    toast(`The name ${approvalName(path)} cannot be used for a file.`);
+  const clash = hasFile(state.files, path)
+    ? null
+    : pathClash(state.files, path);
+  if (clash) {
+    toast(clash, { long: true });
     return false;
   }
   if (!changesOffer(clean, String(content), label)) {

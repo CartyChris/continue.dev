@@ -976,6 +976,7 @@ uiTest(
         );
         page.set(field, other.value);
       } else page.set(field, field.value === "12" ? "11" : "12");
+      if (field.id === "previewNetwork") await page.answer("Always allow");
       assert.notEqual(
         JSON.stringify(page.app.state),
         JSON.stringify(before),
@@ -984,6 +985,28 @@ uiTest(
     }
   },
 );
+
+uiTest("internet in previews needs a yes first", {}, async (page) => {
+  const allowed = () => page.app.state.settings.previewNetwork;
+  const box = page.$("#previewNetwork");
+  page.click("#previewNetwork");
+  assert.match(
+    page.text("dialog.ask"),
+    /Any page you preview could then send what it can see to any address\./,
+  );
+  assert.equal(allowed(), false);
+  await page.answer("Cancel");
+  assert.equal(allowed(), false);
+  assert.equal(box.checked, false);
+  page.click("#previewNetwork");
+  await page.answer("Always allow");
+  assert.equal(allowed(), true);
+  assert.equal(box.checked, true);
+  // Turning it off is always fine.
+  page.click("#previewNetwork");
+  assert.equal(page.$("dialog.ask"), null);
+  assert.equal(allowed(), false);
+});
 
 uiTest("automatic changes need a yes first", {}, async (page) => {
   const policy = () => page.app.state.settings.toolPolicy.write;

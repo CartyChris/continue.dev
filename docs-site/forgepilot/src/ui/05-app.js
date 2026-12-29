@@ -452,6 +452,13 @@ const askConfirm = (title, body, label = "OK", danger = false) =>
       { label, value: true, kind: danger ? "primary danger" : "primary" },
     ],
   }).then(Boolean);
+/** Asked by the preview and by Settings before internet is always allowed. */
+const askPreviewNetwork = () =>
+  askConfirm(
+    "Allow internet in every preview?",
+    "Any page you preview could then send what it can see to any address.",
+    "Always allow",
+  );
 /** One line (or `rows` lines) of text; resolves to the trimmed text or null. */
 function askText(
   title,

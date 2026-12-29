@@ -10890,6 +10890,13 @@ function decodeText(bytes) {
             { label, value: true, kind: danger ? "primary danger" : "primary" },
           ],
         }).then(Boolean);
+      /** Asked by the preview and by Settings before internet is always allowed. */
+      const askPreviewNetwork = () =>
+        askConfirm(
+          "Allow internet in every preview?",
+          "Any page you preview could then send what it can see to any address.",
+          "Always allow",
+        );
       /** One line (or `rows` lines) of text; resolves to the trimmed text or null. */
       function askText(
         title,
@@ -11860,14 +11867,14 @@ function decodeText(bytes) {
             {
               label: "Continue",
               kind: "primary",
-              value: () => list.value || name.value,
+              value: () => ({ path: list.value || name.value, isNew: !list.value }),
             },
           ],
         });
         if (answer === null) return null;
-        const path = normalizePath(answer);
-        if (!path) toast("That is not a usable file name.");
-        return path;
+        const clash = answer.isNew ? pathClash(state.files, answer.path) : null;
+        if (clash) toast(clash, { long: true });
+        return clash ? null : normalizePath(answer.path);
       }
       async function chatCodeAction(button) {
         const block = button.closest(".code-block");
@@ -13556,8 +13563,13 @@ function decodeText(bytes) {
                 snapshot(label);
                 point = state.checkpoints.at(-1)?.id;
               }
-              const moved = tool === "rename_file" && state.active === paths[0];
-              setFiles(next, moved ? { active: paths[1] } : {});
+              if (tool !== "rename_file") {
+                setFiles(next);
+                return;
+              }
+              const [from, to] = paths;
+              const active = state.active === from ? to : state.active;
+              wsKeepPreview(from, to, () => setFiles(next, { active }));
             },
             runCode,
             checkFile,
@@ -13929,8 +13941,11 @@ function decodeText(bytes) {
       /** Review `content` as the new text of `path`. False when there is nothing to. */
       function proposeChange({ path, content, label }) {
         const clean = normalizePath(path);
-        if (clean === null) {
-          toast(`The name ${approvalName(path)} cannot be used for a file.`);
+        const clash = hasFile(state.files, path)
+          ? null
+          : pathClash(state.files, path);
+        if (clash) {
+          toast(clash, { long: true });
           return false;
         }
         if (!changesOffer(clean, String(content), label)) {
@@ -14731,10 +14746,9 @@ function decodeText(bytes) {
           pinned: moved(state.pinned),
           openTabs: moved(state.openTabs),
         };
-        const isShown = wsPreview.entry === from && wsPreviewKind(to);
-        if (isShown) wsPreview.entry = to;
-        setFiles(next, { active: wasActive ? to : state.active });
-        if (isShown) wsLoadPreview();
+        wsKeepPreview(from, to, () =>
+          setFiles(next, { active: wasActive ? to : state.active }),
+        );
         toast(`Renamed to ${to}.`);
       }
       function wsDuplicate(path) {
@@ -16772,12 +16786,7 @@ function decodeText(bytes) {
           class: "secondary",
           text: "Always",
           onclick: async () => {
-            const yes = await askConfirm(
-              "Allow internet in every preview?",
-              "Any page you preview could then send what it can see to any address.",
-              "Always allow",
-            );
-            if (!yes) return;
+            if (!(await askPreviewNetwork())) return;
             wsSet("previewNetwork", true);
             if (wsPreview.entry) wsLoadPreview();
           },
@@ -17017,6 +17026,13 @@ function decodeText(bytes) {
           if (wsBuildPreview(wsPreview.current.token).html !== wsPreview.html)
             wsLoadPreview();
         }, 600);
+      }
+      /** `change` renames a file; a preview of it goes on under the new name. */
+      function wsKeepPreview(from, to, change) {
+        const isShown = wsPreview.entry === from && wsPreviewKind(to);
+        if (isShown) wsPreview.entry = to;
+        change();
+        if (isShown) wsLoadPreview();
       }
       /** Another page was opened in the editor beside the preview: show that one. */
       function wsFollowPreview() {
@@ -20042,7 +20058,15 @@ function decodeText(bytes) {
       for (const [id, name] of Object.entries(panelChoices))
         on(id, "change", ({ target }) => panelSetting(name, target.value));
       for (const [id, name] of Object.entries(panelSwitches))
-        on(id, "change", ({ target }) => panelSetting(name, target.checked));
+        on(id, "change", async ({ target }) => {
+          const { checked } = target;
+          if (name === "previewNetwork" && checked) {
+            // Nothing changes until the person has said yes.
+            target.checked = false;
+            if (!(await askPreviewNetwork())) return;
+          }
+          panelSetting(name, checked);
+        });
       for (const [id, role] of Object.entries(panelModelPicks))
         on(id, "change", ({ target }) => panelPickModel(role, target.value));
 

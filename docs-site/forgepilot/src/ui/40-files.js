@@ -186,10 +186,9 @@ async function wsRename(from) {
     pinned: moved(state.pinned),
     openTabs: moved(state.openTabs),
   };
-  const isShown = wsPreview.entry === from && wsPreviewKind(to);
-  if (isShown) wsPreview.entry = to;
-  setFiles(next, { active: wasActive ? to : state.active });
-  if (isShown) wsLoadPreview();
+  wsKeepPreview(from, to, () =>
+    setFiles(next, { active: wasActive ? to : state.active }),
+  );
   toast(`Renamed to ${to}.`);
 }
 function wsDuplicate(path) {
