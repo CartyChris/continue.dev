@@ -31,8 +31,14 @@ const sandboxInlineScript = (code) =>
   code.replace(/<\/(script)/gi, "<\\/$1").replace(/<!-{2}/g, "<\\!--");
 const sandboxInlineStyle = (code) => code.replace(/<\/(style)/gi, "<\\/$1");
 
-export function previewPolicy(allowNetwork) {
-  const net = allowNetwork ? " https:" : "";
+/** `network`: false, true for every https address, or a list of host names. */
+export function previewPolicy(network) {
+  const hosts = Array.isArray(network)
+    ? network.filter((host) => /^[a-z0-9.-]+(:\d+)?$/i.test(host))
+    : [];
+  const web = network === true ? ["https:"] : hosts.map((h) => `https://${h}`);
+  const socket = network === true ? ["wss:"] : hosts.map((h) => `wss://${h}`);
+  const net = web.map((source) => ` ${source}`).join("");
   return [
     "default-src 'none'",
     `script-src 'unsafe-inline' 'unsafe-eval' data: blob:${net}`,
@@ -40,12 +46,14 @@ export function previewPolicy(allowNetwork) {
     `img-src data: blob:${net}`,
     `font-src data: blob:${net}`,
     `media-src data: blob:${net}`,
-    `connect-src data: blob:${net}${allowNetwork ? " wss:" : ""}`,
+    `connect-src data: blob:${[...web, ...socket].map((source) => ` ${source}`).join("")}`,
     "worker-src blob: data:",
     "frame-src 'none'",
     "object-src 'none'",
     "form-action 'none'",
     "base-uri 'none'",
+    // Not every browser knows this one, so the boot script helps.
+    ...(network === true ? [] : ["webrtc 'block'"]),
   ].join("; ");
 }
 
@@ -57,6 +65,7 @@ export function runnerPolicy() {
     "connect-src 'none'",
     "form-action 'none'",
     "base-uri 'none'",
+    "webrtc 'block'",
   ].join("; ");
 }
 
@@ -118,13 +127,41 @@ const sandboxRewriteImports = (files, path, source, urlFor) =>
 const sandboxDataUrl = (path, text) => {
   const ext = path.split(".").pop().toLowerCase();
   const type = sandboxTextTypes[ext] || "text/plain";
-  return `data:${type};charset=utf-8,${encodeURIComponent(text)}`;
+  const encoded = encodeURIComponent(text).replace(/'/g, "%27");
+  return `data:${type};charset=utf-8,${encoded}`;
+};
+
+/** Replace each whole script element, in one pass over the text. */
+const sandboxEachScript = (html, replace) => {
+  const opening = /<script\b[^>]{0,2000}>/gi;
+  const closing = /<\/script\s{0,100}>/gi;
+  const out = [];
+  let from = 0;
+  for (let open; (open = opening.exec(html));) {
+    const start = open.index + open[0].length;
+    closing.lastIndex = start;
+    const close = closing.exec(html);
+    if (!close) break;
+    const end = close.index + close[0].length;
+    out.push(
+      html.slice(from, open.index),
+      replace(
+        html.slice(open.index, end),
+        open[0],
+        html.slice(start, close.index),
+      ),
+    );
+    from = end;
+    opening.lastIndex = end;
+  }
+  out.push(html.slice(from));
+  return out.join("");
 };
 
 // Runs first inside the preview. Talks to the workbench only by postMessage.
 // The storage stand-ins exist because an opaque origin throws on localStorage,
 // which would break many ordinary pages.
-function sandboxPreviewBoot(token) {
+function sandboxPreviewBoot(token, online) {
   const parentWindow = window.parent;
   let left = 500;
   const show = (value, depth) => {
@@ -226,12 +263,49 @@ function sandboxPreviewBoot(token) {
       // the browser keeps its own
     }
   }
-  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
-    try {
-      Object.defineProperty(window, name, { value: undefined });
-    } catch {
-      // not there
+  if (!online) {
+    // Two ways out that the content policy does not cover everywhere. A frame
+    // inside this one would get its own untouched RTCPeerConnection, and
+    // connection hints open a connection to an address of the page's choice.
+    for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
+      try {
+        Object.defineProperty(window, name, { value: undefined });
+      } catch {
+        // not there
+      }
     }
+    const banned =
+      "iframe, frame, object, embed, link[rel~='preconnect' i], link[rel~='dns-prefetch' i], link[rel~='prefetch' i], link[rel~='preload' i], link[rel~='modulepreload' i]";
+    const sweep = (node) => {
+      if (node.nodeType !== 1 && node.nodeType !== 11) return;
+      if (node.matches?.(banned)) {
+        send("console", "warn", [
+          `Removed <${node.localName}>: it only works with internet allowed.`,
+        ]);
+        node.remove();
+        return;
+      }
+      for (const inner of node.querySelectorAll(banned)) sweep(inner);
+    };
+    const watch = (root) =>
+      new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.type === "attributes") sweep(record.target);
+          else for (const node of record.addedNodes) sweep(node);
+        }
+      }).observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["rel"],
+      });
+    watch(document);
+    const attach = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function attachShadow(options) {
+      const root = attach.call(this, options);
+      watch(root);
+      return root;
+    };
   }
   window.addEventListener("load", () => send("ready", "info", ["loaded"]));
 }
@@ -270,7 +344,7 @@ export function buildPreview(files, entry, { token, allowNetwork = false }) {
   const styleText = (path) =>
     files[path]
       .replace(
-        /@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?([^;]*);/gi,
+        /@import\s+(?:url\(\s*)?["']?([^"')\s;]{1,500})["']?\s*\)?([^;{}\n]{0,200});/gi,
         (whole, ref, media) => {
           const target = resolveLocal(files, path, ref);
           if (!target) return whole;
@@ -290,7 +364,7 @@ export function buildPreview(files, entry, { token, allowNetwork = false }) {
   };
 
   let body = String(files[entry] ?? "").replace(/^\s*<!doctype[^>]*>/i, "");
-  body = body.replace(/<link\b[^>]*>/gi, (tag) => {
+  body = body.replace(/<link\b[^>]{0,2000}>/gi, (tag) => {
     if (!/\bstylesheet\b/i.test(sandboxAttribute(tag, "rel") || "")) return tag;
     const href = sandboxAttribute(tag, "href") || "";
     const path = resolveLocal(files, entry, href);
@@ -303,45 +377,52 @@ export function buildPreview(files, entry, { token, allowNetwork = false }) {
     const attr = media ? ` media="${media.replace(/"/g, "&quot;")}"` : "";
     return `<style${attr}>${sandboxInlineStyle(styleText(path))}</style>`;
   });
-  body = body.replace(
-    /(<script\b[^>]*>)([\s\S]*?)<\/script\s*>/gi,
-    (whole, open, inline) => {
-      const src = sandboxAttribute(open, "src");
-      const isModule =
-        (sandboxAttribute(open, "type") || "").toLowerCase() === "module";
-      if (src === null) {
-        if (!isModule) return whole;
-        const code = sandboxRewriteImports(files, entry, inline, moduleUrl);
-        return `${open}${sandboxInlineScript(code)}</${"script"}>`;
-      }
-      const path = resolveLocal(files, entry, src);
-      if (!path) {
-        note(src);
+  let ownImports = {};
+  body = sandboxEachScript(body, (whole, open, inline) => {
+    if (/^importmap$/i.test(sandboxAttribute(open, "type") || "")) {
+      // A page may hold one import map only, so the page's joins ours.
+      try {
+        ownImports = { ...JSON.parse(inline).imports };
+        return "";
+      } catch {
         return whole;
       }
-      if (isModule) {
-        const url = moduleUrl(path);
-        return `<script type="module">import ${JSON.stringify(url)};</${"script"}>`;
-      }
-      const url = sandboxDataUrl(path, files[path]);
-      if (/\s(defer|async)\b/i.test(open))
-        return `<script defer src="${url}"></${"script"}>`;
-      return `<script>${sandboxInlineScript(files[path])}</${"script"}>`;
-    },
-  );
+    }
+    const src = sandboxAttribute(open, "src");
+    const isModule =
+      (sandboxAttribute(open, "type") || "").toLowerCase() === "module";
+    if (src === null) {
+      if (!isModule) return whole;
+      const code = sandboxRewriteImports(files, entry, inline, moduleUrl);
+      return `${open}${sandboxInlineScript(code)}</${"script"}>`;
+    }
+    const path = resolveLocal(files, entry, src);
+    if (!path) {
+      note(src);
+      return whole;
+    }
+    if (isModule) {
+      const url = moduleUrl(path);
+      return `<script type="module">import ${JSON.stringify(url)};</${"script"}>`;
+    }
+    const url = sandboxDataUrl(path, files[path]);
+    if (/\s(defer|async)\b/i.test(open))
+      return `<script defer src="${url}"></${"script"}>`;
+    return `<script>${sandboxInlineScript(files[path])}</${"script"}>`;
+  });
   body = body.replace(
-    /(<(?:img|source|image|use|audio|video)\b[^>]*?\s(?:src|href|xlink:href|poster)\s*=\s*)(["'])([^"']+)\2/gi,
+    /(<(?:img|source|image|use|audio|video)\b[^>]{0,2000}?\s(?:src|href|xlink:href|poster)\s*=\s*)(["'])([^"']+)\2/gi,
     (whole, lead, quote, ref) => {
       const url = asset(entry, ref);
       if (!url) {
-        if (!ref.startsWith("#")) note(ref);
+        if (!ref.startsWith("#") && !ref.includes("${")) note(ref);
         return whole;
       }
       return `${lead}${quote}${url}${quote}`;
     },
   );
 
-  const imports = {};
+  const imports = ownImports;
   while (pending.length) {
     const path = pending.pop();
     const code = sandboxRewriteImports(files, path, files[path], moduleUrl);
@@ -365,7 +446,7 @@ export function buildPreview(files, entry, { token, allowNetwork = false }) {
     `<!doctype html><meta charset="utf-8">` +
     `<meta http-equiv="Content-Security-Policy" content="${previewPolicy(allowNetwork)}">` +
     `<meta http-equiv="x-dns-prefetch-control" content="off">` +
-    `<script>(${sandboxInlineScript(sandboxPreviewBoot.toString())})(${sandboxJson(token)})</${"script"}>` +
+    `<script>(${sandboxInlineScript(sandboxPreviewBoot.toString())})(${sandboxJson(token)}, ${allowNetwork === true})</${"script"}>` +
     map +
     body;
   return { html, missing };

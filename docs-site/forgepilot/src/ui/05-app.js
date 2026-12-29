@@ -82,12 +82,14 @@ let state = defaults;
 let sessionKey = "";
 
 /* ---------- saving: IndexedDB, or localStorage where that is missing ---------- */
+const storeMarker = "forgepilot-store"; // "idb" once IndexedDB holds the work
+let bootDone = false;
 const store = {
   db: null,
+  problem: null, // { text, action, run }, shown until it is solved
   timer: 0,
   dirty: false,
   readOnly: false,
-  warned: false,
 };
 const idbRequest = (request) =>
   new Promise((resolve, reject) => {
@@ -111,7 +113,7 @@ async function openStore() {
     return null;
   }
 }
-const idbGet = (key) =>
+const idbGet = async (key) =>
   idbRequest(store.db.transaction("kv").objectStore("kv").get(key));
 const idbPut = (key, value) =>
   new Promise((resolve, reject) => {
@@ -137,55 +139,118 @@ const localSet = (key, value) => {
   }
 };
 
+/** Say that work is not being saved, and keep saying it in the status line. */
+function storeProblem(text, action, run) {
+  store.problem = { text, action, run };
+  toast(text, { long: true, action, run });
+  render("busy");
+}
+
 async function loadStore() {
   store.db = await openStore();
   let raw = null;
-  if (store.db) raw = await idbGet("state").catch(() => null);
-  if (raw == null) raw = localGet(storeKey) || localGet(legacyKey);
+  let unreadable = false;
+  if (store.db) {
+    try {
+      raw = (await idbGet("state")) ?? null;
+    } catch (_) {
+      unreadable = true;
+    }
+  } else unreadable = localGet(storeMarker) === "idb";
+  const local = localGet(storeKey) || localGet(legacyKey);
+  if (unreadable) {
+    // Never save over work that is there but could not be read just now.
+    store.readOnly = true;
+    setTimeout(
+      () =>
+        storeProblem(
+          "Your saved work could not be opened, so nothing is saved for now.",
+          "Reload",
+          () => location.reload(),
+        ),
+      0,
+    );
+  } else if (raw == null) raw = local;
+  else if (local && local !== raw) localSet(`${storeKey}-older`, local);
   const loaded = loadState(raw, defaults);
   state = pruneSessions(loaded.state, loaded.state.settings.retention);
-  // v2 gave every agent this model by default, which then hid the primary one.
-  for (const agent of state.agents)
-    if (agent.model === "openrouter/auto") agent.model = "";
   if (loaded.warning) {
     // Keep what could not be read, so nothing is lost by the next save.
     if (raw) localSet(`${storeKey}-damaged`, raw);
     setTimeout(() => toast(loaded.warning, { long: true }), 0);
   }
+  if (savedVersion(raw) < 3)
+    // v2 gave every agent this model, which would now hide the primary one.
+    for (const agent of state.agents)
+      if (agent.model === "openrouter/auto") agent.model = "";
   if (state.rememberKey)
     sessionKey =
       localGet(`${storeKey}-key`) || localGet(`${legacyKey}-key`) || "";
 }
 
+function savedVersion(raw) {
+  try {
+    return Number(JSON.parse(raw)?.version) || 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+const isQuota = (error) =>
+  error?.name === "QuotaExceededError" || error?.code === 22;
+async function putState(text) {
+  if (!store.db) {
+    if (localSet(storeKey, text)) return;
+    throw new DOMException("No room left", "QuotaExceededError");
+  }
+  try {
+    await idbPut("state", text);
+  } catch (error) {
+    if (isQuota(error)) throw error;
+    // Phones close the connection while the app is in the background.
+    store.db.close?.();
+    const db = await openStore();
+    if (!db) throw error;
+    store.db = db;
+    await idbPut("state", text);
+  }
+  localSet(storeMarker, "idb");
+  localSet(storeKey, null);
+  localSet(legacyKey, null);
+}
 async function writeStore() {
   clearTimeout(store.timer);
   store.timer = 0;
-  if (!store.dirty || store.readOnly) return;
+  // Before the saved state is read, `state` is only the sample project.
+  if (!store.dirty || store.readOnly || !bootDone) return;
   store.dirty = false;
+  let problem = null;
   for (let level = 0; level <= 4; level += 1) {
     const small = level ? shrinkForQuota(state, level) : state;
-    const text = JSON.stringify(persistable(small));
     try {
-      if (store.db) {
-        await idbPut("state", text);
-        localSet(storeKey, null);
-        localSet(legacyKey, null);
-      } else if (!localSet(storeKey, text)) {
-        throw new Error("full");
+      await putState(JSON.stringify(persistable(small)));
+      if (store.problem?.saving) {
+        store.problem = null;
+        render("busy");
       }
-      store.warned = false;
       return;
-    } catch (_) {
-      // try again with less history
+    } catch (error) {
+      problem = error;
+      // Less history only helps when room is what is missing.
+      if (!isQuota(error)) break;
     }
   }
-  if (!store.warned) {
-    store.warned = true;
-    toast(
-      "This device has no room left, so changes are not being saved. Export your workspace now.",
-      { long: true, action: "Export", run: () => exportWorkspaceFile() },
-    );
-  }
+  store.dirty = true;
+  if (!store.timer) store.timer = setTimeout(writeStore, 20000);
+  if (store.problem) return;
+  storeProblem(
+    isQuota(problem)
+      ? "This device has no room left, so changes are not being saved. Export your workspace now."
+      : "Changes could not be saved just now. I keep trying. Export your workspace to be safe.",
+    "Export",
+    () => exportWorkspaceFile(),
+  );
+  store.problem.saving = true;
 }
 function save(now = false) {
   store.dirty = true;
@@ -202,29 +267,30 @@ on(window, "pagehide", () => writeStore());
 function claimStore() {
   if (!navigator.locks?.request) return;
   const hold = () => new Promise(() => {});
+  const take = () => {
+    navigator.locks
+      .request("forgepilot-local", { steal: true }, hold)
+      .catch(() => {});
+    location.reload();
+  };
   navigator.locks
-    .request("forgepilot-local", { ifAvailable: true }, async (lock) => {
+    .request("forgepilot-local", { ifAvailable: true }, (lock) => {
       if (lock) return hold();
       store.readOnly = true;
-      toast("ForgePilot is open in another tab. Changes here are not saved.", {
-        long: true,
-        action: "Use this tab",
-        run: () => {
-          navigator.locks
-            .request("forgepilot-local", { steal: true }, hold)
-            .catch(() => {});
-          location.reload();
-        },
-      });
+      storeProblem(
+        "ForgePilot is open in another tab. Changes here are not saved.",
+        "Use this tab",
+        take,
+      );
       return undefined;
     })
     .catch(() => {
       store.readOnly = true;
-      toast("Another tab took over. Changes here are no longer saved.", {
-        long: true,
-        action: "Reload",
-        run: () => location.reload(),
-      });
+      storeProblem(
+        "ForgePilot moved to another tab. Changes here are not saved.",
+        "Use this tab",
+        take,
+      );
     });
 }
 
@@ -243,7 +309,6 @@ function storeKeyChoice() {
 
 /* ---------- drawing ---------- */
 const renderers = {}; // name -> function, filled in by each part
-let bootDone = false;
 /** render() draws everything; render("files", "chat") only those parts. */
 function render(...names) {
   if (!bootDone) return;
@@ -272,7 +337,8 @@ function setFiles(next, { active } = {}) {
   state = {
     ...state,
     files: next,
-    active: known.has(wanted) ? wanted : (paths[0] ?? ""),
+    // Not the next file: someone may be typing, and would type into it.
+    active: known.has(wanted) ? wanted : "",
     pinned: keep(state.pinned),
     openTabs: keep(state.openTabs),
   };
@@ -399,6 +465,7 @@ function askText(
   });
   field.value = value;
   field.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key !== "Enter" || (rows > 1 && !event.metaKey && !event.ctrlKey))
       return;
     event.preventDefault();
@@ -474,8 +541,13 @@ const isAbort = (error) => error?.name === "AbortError";
 const activeAgent = () =>
   state.agents.find((agent) => agent.name === state.activeAgent) ||
   state.agents[0];
-const providerOf = (choice) =>
-  choice && choice !== "auto" ? choice : state.provider;
+/** "auto" means: where the active agent's own model runs, else the setting. */
+const providerOf = (choice) => {
+  if (choice && choice !== "auto") return choice;
+  const own = activeAgent()?.model;
+  if (!own) return state.provider;
+  return own.startsWith("local/") ? "ollama" : "openrouter";
+};
 const modelInfo = (id) =>
   state.models.find((model) => model.id === id || model.id === `local/${id}`);
 /** The model a request will use, or null when no local model is chosen. */
@@ -492,7 +564,10 @@ const overBudget = (extra = 0) =>
   sessionCost() + extra >= state.settings.spendLimit;
 /** How many tokens of conversation fit next to the answer. */
 function contextBudget(provider, model) {
-  const known = modelInfo(modelFor(provider, model))?.context_length;
+  return budgetForModel(modelFor(provider, model));
+}
+function budgetForModel(id) {
+  const known = modelInfo(id)?.context_length;
   const size = Math.min(known || Infinity, state.settings.contextSize);
   const answer = Math.min(state.settings.maxTokens, size / 2);
   return Math.max(1000, Math.floor(size - answer - 500));
@@ -556,7 +631,7 @@ async function callModel({
     : state.settings;
   const fitted = fitMessages(
     messages,
-    contextBudget(provider, model) -
+    budgetForModel(model) -
       (tools?.length ? estimateTokens(JSON.stringify(tools)) : 0),
   );
   const body = buildRequest({
@@ -594,7 +669,8 @@ async function callModel({
         silent = true;
         controller.abort();
       },
-      provider === "openrouter" ? 120000 : 300000,
+      // Without streaming nothing arrives until the whole answer is there.
+      (provider === "openrouter" ? 120000 : 300000) * (body.stream ? 1 : 5),
     );
   };
   const started = performance.now();

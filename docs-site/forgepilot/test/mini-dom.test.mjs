@@ -104,6 +104,30 @@ test("tree navigation and mutation", () => {
   assert.equal(fragment.childNodes.length, 0);
 });
 
+test("a failed check on a node prints the node, not the whole page", () => {
+  const { document } = page('<p id="this-one">x</p><i></i><i></i>');
+  const message = (actual) => {
+    try {
+      assert.equal(actual, null);
+    } catch (error) {
+      return error.message;
+    }
+  };
+  const p = document.querySelector("p");
+  p.tabIndex = 0;
+  p.focus();
+  p.addEventListener("click", () => {});
+  assert.match(message(p), /'this-one'/);
+  // Node compares the printed text line by line, in memory that grows with
+  // the square of its length: a printed page takes all the machine has.
+  for (const node of [p, p.firstChild, document, document.body, p.children]) {
+    const lines = message(node).split("\n").length;
+    assert.ok(lines < 60, `${node} is printed as ${lines} lines`);
+  }
+  const [one, two] = document.querySelectorAll("i");
+  assert.notDeepEqual(one, two);
+});
+
 test("collections behave like the browser's, not like arrays", () => {
   const { document } = page(`<div id=a><i></i><i></i></div>`);
   const a = document.getElementById("a");
@@ -633,25 +657,70 @@ test("bootApp rejects with the page's own line numbers", async () => {
   );
 });
 
-test("the shipped page boots and navigates", async () => {
-  const app = await bootApp();
-  try {
-    assert.ok(app.$("#welcome"));
-    app.click("#startBtn");
-    assert.equal(app.$("#welcome"), null);
-    const buttons = app.$$(".nav [data-view]");
-    assert.ok(buttons.length >= 8);
-    for (const button of buttons) {
-      button.click();
-      const shown = app.$$(".view").filter((v) => !v.matches(".hidden"));
-      assert.deepEqual(
-        shown.map((v) => v.id),
-        [`${button.dataset.view}View`],
-      );
-    }
-    await app.tick(20);
-    assert.deepEqual(app.errors, []);
-  } finally {
-    app.close();
-  }
+/* ---------- the shipped page ---------- */
+async function bootShipped(t, localStorage) {
+  const app = await bootApp({
+    localStorage,
+    globals: { __forgepilotStrict: true }, // a part that cannot draw throws
+  });
+  t.after(app.close);
+  await app.window.forgepilotReady;
+  await app.tick();
+  return app;
+}
+/** Every file as a person sees it: opened from the tree, read in the editor. */
+function readFiles(app) {
+  const paths = app.$$("#fileTree [data-file]").map((el) => el.dataset.file);
+  return Object.fromEntries(
+    paths.map((path) => {
+      app.click(`#fileTree [data-file="${path}"]`);
+      return [path, app.$("#editor").value];
+    }),
+  );
+}
+
+test("the shipped page starts with nothing stored", async (t) => {
+  const app = await bootShipped(t);
+  assert.equal(app.$("#welcome").open, true);
+  const lookAround = app
+    .$$("#welcome button")
+    .find((button) => button.textContent === "Look around first");
+  app.click(lookAround);
+  await app.tick();
+  assert.equal(app.$("#welcome"), null);
+  assert.deepEqual(app.errors, []);
+});
+
+test("the shipped page opens every view from the navigation", async (t) => {
+  const app = await bootShipped(t);
+  app.click("#startBtn");
+  const views = app.$$(".view").map((view) => view.id);
+  const opened = app.$$("nav [data-view]").map((button) => {
+    button.click();
+    const shown = app.$$(".view:not(.hidden)").map((view) => view.id);
+    assert.deepEqual(shown, [`${button.dataset.view}View`]);
+    assert.equal(button.getAttribute("aria-current"), "page");
+    return shown[0];
+  });
+  assert.equal(views.length, 8);
+  assert.deepEqual([...new Set(opened)].sort(), views.sort());
+  await app.tick();
+  assert.deepEqual(app.errors, []);
+});
+
+test("the shipped page has the same files after a reload", async (t) => {
+  const app = await bootShipped(t);
+  app.click("#startBtn");
+  await app.tick();
+  app.click('#fileTree [data-file="README.md"]');
+  app.type("#editor", "# Mine\n\n<b>é</b>\n");
+  const files = readFiles(app);
+  assert.equal(Object.keys(files).length, 6);
+  assert.equal(files["README.md"], "# Mine\n\n<b>é</b>\n");
+  app.window.dispatchEvent(new app.window.Event("pagehide"));
+
+  const again = await bootShipped(t, { ...app.window.localStorage });
+  assert.equal(again.$("#welcome"), null);
+  assert.deepEqual(readFiles(again), files);
+  assert.deepEqual([...app.errors, ...again.errors], []);
 });

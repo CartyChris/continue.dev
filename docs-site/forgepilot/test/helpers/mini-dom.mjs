@@ -459,13 +459,23 @@ class NodeList {
 const nodeList = collectionFactory(NodeList.prototype);
 const htmlCollection = collectionFactory(HTMLCollection.prototype);
 
+/** A failed assertion prints what is enumerable. Through its links a node
+    leads to the whole page, and comparing that text takes gigabytes. */
+const hide = (object, ...names) => {
+  for (const name of names)
+    Object.defineProperty(object, name, { enumerable: false });
+};
+let nodeCount = 0;
+
 class Node extends EventTarget {
   _kids = [];
+  _number = (nodeCount += 1); // tells nodes apart in deepEqual
   parentNode = null;
   constructor(document, nodeType) {
     super();
     this.ownerDocument = document;
     this.nodeType = nodeType;
+    hide(this, "_listeners", "_kids", "parentNode", "ownerDocument");
   }
   _report(error) {
     (this.ownerDocument ?? this).defaultView._reportError(error);
@@ -1514,6 +1524,7 @@ class Document extends Node {
   constructor(window, url) {
     super(null, 9);
     this.defaultView = window;
+    hide(this, "defaultView");
     this.URL = url;
   }
   get nodeName() {

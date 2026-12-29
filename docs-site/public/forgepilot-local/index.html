@@ -7889,8 +7889,14 @@ const sandboxInlineScript = (code) =>
   code.replace(/<\/(script)/gi, "<\\/$1").replace(/<!-{2}/g, "<\\!--");
 const sandboxInlineStyle = (code) => code.replace(/<\/(style)/gi, "<\\/$1");
 
-function previewPolicy(allowNetwork) {
-  const net = allowNetwork ? " https:" : "";
+/** `network`: false, true for every https address, or a list of host names. */
+function previewPolicy(network) {
+  const hosts = Array.isArray(network)
+    ? network.filter((host) => /^[a-z0-9.-]+(:\d+)?$/i.test(host))
+    : [];
+  const web = network === true ? ["https:"] : hosts.map((h) => `https://${h}`);
+  const socket = network === true ? ["wss:"] : hosts.map((h) => `wss://${h}`);
+  const net = web.map((source) => ` ${source}`).join("");
   return [
     "default-src 'none'",
     `script-src 'unsafe-inline' 'unsafe-eval' data: blob:${net}`,
@@ -7898,12 +7904,14 @@ function previewPolicy(allowNetwork) {
     `img-src data: blob:${net}`,
     `font-src data: blob:${net}`,
     `media-src data: blob:${net}`,
-    `connect-src data: blob:${net}${allowNetwork ? " wss:" : ""}`,
+    `connect-src data: blob:${[...web, ...socket].map((source) => ` ${source}`).join("")}`,
     "worker-src blob: data:",
     "frame-src 'none'",
     "object-src 'none'",
     "form-action 'none'",
     "base-uri 'none'",
+    // Not every browser knows this one, so the boot script helps.
+    ...(network === true ? [] : ["webrtc 'block'"]),
   ].join("; ");
 }
 
@@ -7915,6 +7923,7 @@ function runnerPolicy() {
     "connect-src 'none'",
     "form-action 'none'",
     "base-uri 'none'",
+    "webrtc 'block'",
   ].join("; ");
 }
 
@@ -7976,13 +7985,41 @@ const sandboxRewriteImports = (files, path, source, urlFor) =>
 const sandboxDataUrl = (path, text) => {
   const ext = path.split(".").pop().toLowerCase();
   const type = sandboxTextTypes[ext] || "text/plain";
-  return `data:${type};charset=utf-8,${encodeURIComponent(text)}`;
+  const encoded = encodeURIComponent(text).replace(/'/g, "%27");
+  return `data:${type};charset=utf-8,${encoded}`;
+};
+
+/** Replace each whole script element, in one pass over the text. */
+const sandboxEachScript = (html, replace) => {
+  const opening = /<script\b[^>]{0,2000}>/gi;
+  const closing = /<\/script\s{0,100}>/gi;
+  const out = [];
+  let from = 0;
+  for (let open; (open = opening.exec(html));) {
+    const start = open.index + open[0].length;
+    closing.lastIndex = start;
+    const close = closing.exec(html);
+    if (!close) break;
+    const end = close.index + close[0].length;
+    out.push(
+      html.slice(from, open.index),
+      replace(
+        html.slice(open.index, end),
+        open[0],
+        html.slice(start, close.index),
+      ),
+    );
+    from = end;
+    opening.lastIndex = end;
+  }
+  out.push(html.slice(from));
+  return out.join("");
 };
 
 // Runs first inside the preview. Talks to the workbench only by postMessage.
 // The storage stand-ins exist because an opaque origin throws on localStorage,
 // which would break many ordinary pages.
-function sandboxPreviewBoot(token) {
+function sandboxPreviewBoot(token, online) {
   const parentWindow = window.parent;
   let left = 500;
   const show = (value, depth) => {
@@ -8084,12 +8121,49 @@ function sandboxPreviewBoot(token) {
       // the browser keeps its own
     }
   }
-  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
-    try {
-      Object.defineProperty(window, name, { value: undefined });
-    } catch {
-      // not there
+  if (!online) {
+    // Two ways out that the content policy does not cover everywhere. A frame
+    // inside this one would get its own untouched RTCPeerConnection, and
+    // connection hints open a connection to an address of the page's choice.
+    for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
+      try {
+        Object.defineProperty(window, name, { value: undefined });
+      } catch {
+        // not there
+      }
     }
+    const banned =
+      "iframe, frame, object, embed, link[rel~='preconnect' i], link[rel~='dns-prefetch' i], link[rel~='prefetch' i], link[rel~='preload' i], link[rel~='modulepreload' i]";
+    const sweep = (node) => {
+      if (node.nodeType !== 1 && node.nodeType !== 11) return;
+      if (node.matches?.(banned)) {
+        send("console", "warn", [
+          `Removed <${node.localName}>: it only works with internet allowed.`,
+        ]);
+        node.remove();
+        return;
+      }
+      for (const inner of node.querySelectorAll(banned)) sweep(inner);
+    };
+    const watch = (root) =>
+      new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.type === "attributes") sweep(record.target);
+          else for (const node of record.addedNodes) sweep(node);
+        }
+      }).observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["rel"],
+      });
+    watch(document);
+    const attach = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function attachShadow(options) {
+      const root = attach.call(this, options);
+      watch(root);
+      return root;
+    };
   }
   window.addEventListener("load", () => send("ready", "info", ["loaded"]));
 }
@@ -8128,7 +8202,7 @@ function buildPreview(files, entry, { token, allowNetwork = false }) {
   const styleText = (path) =>
     files[path]
       .replace(
-        /@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?([^;]*);/gi,
+        /@import\s+(?:url\(\s*)?["']?([^"')\s;]{1,500})["']?\s*\)?([^;{}\n]{0,200});/gi,
         (whole, ref, media) => {
           const target = resolveLocal(files, path, ref);
           if (!target) return whole;
@@ -8148,7 +8222,7 @@ function buildPreview(files, entry, { token, allowNetwork = false }) {
   };
 
   let body = String(files[entry] ?? "").replace(/^\s*<!doctype[^>]*>/i, "");
-  body = body.replace(/<link\b[^>]*>/gi, (tag) => {
+  body = body.replace(/<link\b[^>]{0,2000}>/gi, (tag) => {
     if (!/\bstylesheet\b/i.test(sandboxAttribute(tag, "rel") || "")) return tag;
     const href = sandboxAttribute(tag, "href") || "";
     const path = resolveLocal(files, entry, href);
@@ -8161,45 +8235,52 @@ function buildPreview(files, entry, { token, allowNetwork = false }) {
     const attr = media ? ` media="${media.replace(/"/g, "&quot;")}"` : "";
     return `<style${attr}>${sandboxInlineStyle(styleText(path))}</style>`;
   });
-  body = body.replace(
-    /(<script\b[^>]*>)([\s\S]*?)<\/script\s*>/gi,
-    (whole, open, inline) => {
-      const src = sandboxAttribute(open, "src");
-      const isModule =
-        (sandboxAttribute(open, "type") || "").toLowerCase() === "module";
-      if (src === null) {
-        if (!isModule) return whole;
-        const code = sandboxRewriteImports(files, entry, inline, moduleUrl);
-        return `${open}${sandboxInlineScript(code)}</${"script"}>`;
-      }
-      const path = resolveLocal(files, entry, src);
-      if (!path) {
-        note(src);
+  let ownImports = {};
+  body = sandboxEachScript(body, (whole, open, inline) => {
+    if (/^importmap$/i.test(sandboxAttribute(open, "type") || "")) {
+      // A page may hold one import map only, so the page's joins ours.
+      try {
+        ownImports = { ...JSON.parse(inline).imports };
+        return "";
+      } catch {
         return whole;
       }
-      if (isModule) {
-        const url = moduleUrl(path);
-        return `<script type="module">import ${JSON.stringify(url)};</${"script"}>`;
-      }
-      const url = sandboxDataUrl(path, files[path]);
-      if (/\s(defer|async)\b/i.test(open))
-        return `<script defer src="${url}"></${"script"}>`;
-      return `<script>${sandboxInlineScript(files[path])}</${"script"}>`;
-    },
-  );
+    }
+    const src = sandboxAttribute(open, "src");
+    const isModule =
+      (sandboxAttribute(open, "type") || "").toLowerCase() === "module";
+    if (src === null) {
+      if (!isModule) return whole;
+      const code = sandboxRewriteImports(files, entry, inline, moduleUrl);
+      return `${open}${sandboxInlineScript(code)}</${"script"}>`;
+    }
+    const path = resolveLocal(files, entry, src);
+    if (!path) {
+      note(src);
+      return whole;
+    }
+    if (isModule) {
+      const url = moduleUrl(path);
+      return `<script type="module">import ${JSON.stringify(url)};</${"script"}>`;
+    }
+    const url = sandboxDataUrl(path, files[path]);
+    if (/\s(defer|async)\b/i.test(open))
+      return `<script defer src="${url}"></${"script"}>`;
+    return `<script>${sandboxInlineScript(files[path])}</${"script"}>`;
+  });
   body = body.replace(
-    /(<(?:img|source|image|use|audio|video)\b[^>]*?\s(?:src|href|xlink:href|poster)\s*=\s*)(["'])([^"']+)\2/gi,
+    /(<(?:img|source|image|use|audio|video)\b[^>]{0,2000}?\s(?:src|href|xlink:href|poster)\s*=\s*)(["'])([^"']+)\2/gi,
     (whole, lead, quote, ref) => {
       const url = asset(entry, ref);
       if (!url) {
-        if (!ref.startsWith("#")) note(ref);
+        if (!ref.startsWith("#") && !ref.includes("${")) note(ref);
         return whole;
       }
       return `${lead}${quote}${url}${quote}`;
     },
   );
 
-  const imports = {};
+  const imports = ownImports;
   while (pending.length) {
     const path = pending.pop();
     const code = sandboxRewriteImports(files, path, files[path], moduleUrl);
@@ -8223,7 +8304,7 @@ function buildPreview(files, entry, { token, allowNetwork = false }) {
     `<!doctype html><meta charset="utf-8">` +
     `<meta http-equiv="Content-Security-Policy" content="${previewPolicy(allowNetwork)}">` +
     `<meta http-equiv="x-dns-prefetch-control" content="off">` +
-    `<script>(${sandboxInlineScript(sandboxPreviewBoot.toString())})(${sandboxJson(token)})</${"script"}>` +
+    `<script>(${sandboxInlineScript(sandboxPreviewBoot.toString())})(${sandboxJson(token)}, ${allowNetwork === true})</${"script"}>` +
     map +
     body;
   return { html, missing };
@@ -10086,12 +10167,14 @@ function decodeText(bytes) {
       let sessionKey = "";
 
       /* ---------- saving: IndexedDB, or localStorage where that is missing ---------- */
+      const storeMarker = "forgepilot-store"; // "idb" once IndexedDB holds the work
+      let bootDone = false;
       const store = {
         db: null,
+        problem: null, // { text, action, run }, shown until it is solved
         timer: 0,
         dirty: false,
         readOnly: false,
-        warned: false,
       };
       const idbRequest = (request) =>
         new Promise((resolve, reject) => {
@@ -10115,7 +10198,7 @@ function decodeText(bytes) {
           return null;
         }
       }
-      const idbGet = (key) =>
+      const idbGet = async (key) =>
         idbRequest(store.db.transaction("kv").objectStore("kv").get(key));
       const idbPut = (key, value) =>
         new Promise((resolve, reject) => {
@@ -10141,55 +10224,118 @@ function decodeText(bytes) {
         }
       };
 
+      /** Say that work is not being saved, and keep saying it in the status line. */
+      function storeProblem(text, action, run) {
+        store.problem = { text, action, run };
+        toast(text, { long: true, action, run });
+        render("busy");
+      }
+
       async function loadStore() {
         store.db = await openStore();
         let raw = null;
-        if (store.db) raw = await idbGet("state").catch(() => null);
-        if (raw == null) raw = localGet(storeKey) || localGet(legacyKey);
+        let unreadable = false;
+        if (store.db) {
+          try {
+            raw = (await idbGet("state")) ?? null;
+          } catch (_) {
+            unreadable = true;
+          }
+        } else unreadable = localGet(storeMarker) === "idb";
+        const local = localGet(storeKey) || localGet(legacyKey);
+        if (unreadable) {
+          // Never save over work that is there but could not be read just now.
+          store.readOnly = true;
+          setTimeout(
+            () =>
+              storeProblem(
+                "Your saved work could not be opened, so nothing is saved for now.",
+                "Reload",
+                () => location.reload(),
+              ),
+            0,
+          );
+        } else if (raw == null) raw = local;
+        else if (local && local !== raw) localSet(`${storeKey}-older`, local);
         const loaded = loadState(raw, defaults);
         state = pruneSessions(loaded.state, loaded.state.settings.retention);
-        // v2 gave every agent this model by default, which then hid the primary one.
-        for (const agent of state.agents)
-          if (agent.model === "openrouter/auto") agent.model = "";
         if (loaded.warning) {
           // Keep what could not be read, so nothing is lost by the next save.
           if (raw) localSet(`${storeKey}-damaged`, raw);
           setTimeout(() => toast(loaded.warning, { long: true }), 0);
         }
+        if (savedVersion(raw) < 3)
+          // v2 gave every agent this model, which would now hide the primary one.
+          for (const agent of state.agents)
+            if (agent.model === "openrouter/auto") agent.model = "";
         if (state.rememberKey)
           sessionKey =
             localGet(`${storeKey}-key`) || localGet(`${legacyKey}-key`) || "";
       }
 
+      function savedVersion(raw) {
+        try {
+          return Number(JSON.parse(raw)?.version) || 0;
+        } catch (_) {
+          return 0;
+        }
+      }
+
+      const isQuota = (error) =>
+        error?.name === "QuotaExceededError" || error?.code === 22;
+      async function putState(text) {
+        if (!store.db) {
+          if (localSet(storeKey, text)) return;
+          throw new DOMException("No room left", "QuotaExceededError");
+        }
+        try {
+          await idbPut("state", text);
+        } catch (error) {
+          if (isQuota(error)) throw error;
+          // Phones close the connection while the app is in the background.
+          store.db.close?.();
+          const db = await openStore();
+          if (!db) throw error;
+          store.db = db;
+          await idbPut("state", text);
+        }
+        localSet(storeMarker, "idb");
+        localSet(storeKey, null);
+        localSet(legacyKey, null);
+      }
       async function writeStore() {
         clearTimeout(store.timer);
         store.timer = 0;
-        if (!store.dirty || store.readOnly) return;
+        // Before the saved state is read, `state` is only the sample project.
+        if (!store.dirty || store.readOnly || !bootDone) return;
         store.dirty = false;
+        let problem = null;
         for (let level = 0; level <= 4; level += 1) {
           const small = level ? shrinkForQuota(state, level) : state;
-          const text = JSON.stringify(persistable(small));
           try {
-            if (store.db) {
-              await idbPut("state", text);
-              localSet(storeKey, null);
-              localSet(legacyKey, null);
-            } else if (!localSet(storeKey, text)) {
-              throw new Error("full");
+            await putState(JSON.stringify(persistable(small)));
+            if (store.problem?.saving) {
+              store.problem = null;
+              render("busy");
             }
-            store.warned = false;
             return;
-          } catch (_) {
-            // try again with less history
+          } catch (error) {
+            problem = error;
+            // Less history only helps when room is what is missing.
+            if (!isQuota(error)) break;
           }
         }
-        if (!store.warned) {
-          store.warned = true;
-          toast(
-            "This device has no room left, so changes are not being saved. Export your workspace now.",
-            { long: true, action: "Export", run: () => exportWorkspaceFile() },
-          );
-        }
+        store.dirty = true;
+        if (!store.timer) store.timer = setTimeout(writeStore, 20000);
+        if (store.problem) return;
+        storeProblem(
+          isQuota(problem)
+            ? "This device has no room left, so changes are not being saved. Export your workspace now."
+            : "Changes could not be saved just now. I keep trying. Export your workspace to be safe.",
+          "Export",
+          () => exportWorkspaceFile(),
+        );
+        store.problem.saving = true;
       }
       function save(now = false) {
         store.dirty = true;
@@ -10206,29 +10352,30 @@ function decodeText(bytes) {
       function claimStore() {
         if (!navigator.locks?.request) return;
         const hold = () => new Promise(() => {});
+        const take = () => {
+          navigator.locks
+            .request("forgepilot-local", { steal: true }, hold)
+            .catch(() => {});
+          location.reload();
+        };
         navigator.locks
-          .request("forgepilot-local", { ifAvailable: true }, async (lock) => {
+          .request("forgepilot-local", { ifAvailable: true }, (lock) => {
             if (lock) return hold();
             store.readOnly = true;
-            toast("ForgePilot is open in another tab. Changes here are not saved.", {
-              long: true,
-              action: "Use this tab",
-              run: () => {
-                navigator.locks
-                  .request("forgepilot-local", { steal: true }, hold)
-                  .catch(() => {});
-                location.reload();
-              },
-            });
+            storeProblem(
+              "ForgePilot is open in another tab. Changes here are not saved.",
+              "Use this tab",
+              take,
+            );
             return undefined;
           })
           .catch(() => {
             store.readOnly = true;
-            toast("Another tab took over. Changes here are no longer saved.", {
-              long: true,
-              action: "Reload",
-              run: () => location.reload(),
-            });
+            storeProblem(
+              "ForgePilot moved to another tab. Changes here are not saved.",
+              "Use this tab",
+              take,
+            );
           });
       }
 
@@ -10247,7 +10394,6 @@ function decodeText(bytes) {
 
       /* ---------- drawing ---------- */
       const renderers = {}; // name -> function, filled in by each part
-      let bootDone = false;
       /** render() draws everything; render("files", "chat") only those parts. */
       function render(...names) {
         if (!bootDone) return;
@@ -10276,7 +10422,8 @@ function decodeText(bytes) {
         state = {
           ...state,
           files: next,
-          active: known.has(wanted) ? wanted : (paths[0] ?? ""),
+          // Not the next file: someone may be typing, and would type into it.
+          active: known.has(wanted) ? wanted : "",
           pinned: keep(state.pinned),
           openTabs: keep(state.openTabs),
         };
@@ -10403,6 +10550,7 @@ function decodeText(bytes) {
         });
         field.value = value;
         field.addEventListener("keydown", (event) => {
+          if (event.isComposing || event.keyCode === 229) return;
           if (event.key !== "Enter" || (rows > 1 && !event.metaKey && !event.ctrlKey))
             return;
           event.preventDefault();
@@ -10478,8 +10626,13 @@ function decodeText(bytes) {
       const activeAgent = () =>
         state.agents.find((agent) => agent.name === state.activeAgent) ||
         state.agents[0];
-      const providerOf = (choice) =>
-        choice && choice !== "auto" ? choice : state.provider;
+      /** "auto" means: where the active agent's own model runs, else the setting. */
+      const providerOf = (choice) => {
+        if (choice && choice !== "auto") return choice;
+        const own = activeAgent()?.model;
+        if (!own) return state.provider;
+        return own.startsWith("local/") ? "ollama" : "openrouter";
+      };
       const modelInfo = (id) =>
         state.models.find((model) => model.id === id || model.id === `local/${id}`);
       /** The model a request will use, or null when no local model is chosen. */
@@ -10496,7 +10649,10 @@ function decodeText(bytes) {
         sessionCost() + extra >= state.settings.spendLimit;
       /** How many tokens of conversation fit next to the answer. */
       function contextBudget(provider, model) {
-        const known = modelInfo(modelFor(provider, model))?.context_length;
+        return budgetForModel(modelFor(provider, model));
+      }
+      function budgetForModel(id) {
+        const known = modelInfo(id)?.context_length;
         const size = Math.min(known || Infinity, state.settings.contextSize);
         const answer = Math.min(state.settings.maxTokens, size / 2);
         return Math.max(1000, Math.floor(size - answer - 500));
@@ -10560,7 +10716,7 @@ function decodeText(bytes) {
           : state.settings;
         const fitted = fitMessages(
           messages,
-          contextBudget(provider, model) -
+          budgetForModel(model) -
             (tools?.length ? estimateTokens(JSON.stringify(tools)) : 0),
         );
         const body = buildRequest({
@@ -10598,7 +10754,8 @@ function decodeText(bytes) {
               silent = true;
               controller.abort();
             },
-            provider === "openrouter" ? 120000 : 300000,
+            // Without streaming nothing arrives until the whole answer is there.
+            (provider === "openrouter" ? 120000 : 300000) * (body.stream ? 1 : 5),
           );
         };
         const started = performance.now();

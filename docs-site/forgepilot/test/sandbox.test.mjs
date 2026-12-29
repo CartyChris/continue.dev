@@ -259,3 +259,47 @@ test("odd objects from a frame cannot make the reader throw", () => {
     assert.ok(readSandboxMessage({ source: frame, data }, frame, "t"));
   }
 });
+
+test("allowing the internet for some hosts allows only those", () => {
+  const policy = previewPolicy(["cdn.test", "x.test; script-src *"]);
+  assert.match(policy, /script-src[^;]*https:\/\/cdn\.test/);
+  assert.match(policy, /connect-src[^;]*wss:\/\/cdn\.test/);
+  assert.doesNotMatch(policy, /x\.test|https:( |;|$)/);
+});
+
+test("the page's own import map is merged with ours", () => {
+  const files = {
+    "index.html":
+      '<script type="importmap">{"imports":{"three":"https://cdn.test/three.js"}}</script><script type="module">import "./a.js"</script>',
+    "a.js": 'import "three";',
+  };
+  const { html } = buildPreview(files, "index.html", { token: "t" });
+  const maps = [...html.matchAll(/<script type="importmap">(.*?)<\/script>/g)];
+  assert.equal(maps.length, 1);
+  assert.deepEqual(Object.keys(JSON.parse(maps[0][1]).imports), [
+    "three",
+    "forgepilot:/a.js",
+  ]);
+});
+
+test("large hostile pages are prepared quickly", () => {
+  for (const piece of [
+    "<script>",
+    "<script ",
+    "<link ",
+    "<img ",
+    "@import a ",
+  ]) {
+    const text = piece.repeat(200000 / piece.length);
+    const started = performance.now();
+    buildPreview(
+      {
+        "i.html": `<link rel="stylesheet" href="a.css">${text}`,
+        "a.css": text,
+      },
+      "i.html",
+      { token: "t" },
+    );
+    assert.ok(performance.now() - started < 2000, piece);
+  }
+});
