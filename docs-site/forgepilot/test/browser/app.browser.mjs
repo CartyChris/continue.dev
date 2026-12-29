@@ -241,6 +241,8 @@ pageTest("the preview runs the page in a closed frame", async (open) => {
   const sandbox = (await frame.getAttribute("sandbox")).split(/\s+/);
   assert.ok(sandbox.includes("allow-scripts"));
   assert.ok(!sandbox.includes("allow-same-origin"), sandbox.join(" "));
+  // WebKit also reports the blocked reach as an error of the page.
+  page.expectedErrors = /Blocked a frame at .* from accessing a frame/;
   const inside = await frame.evaluate((node) => node.contentDocument);
   assert.equal(inside, null, "the page can reach into the preview");
 

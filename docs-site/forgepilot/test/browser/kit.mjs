@@ -179,7 +179,10 @@ async function openApp(
 async function addPage(opened, context) {
   const page = await context.newPage();
   opened.pages.push(page);
-  page.on("pageerror", (error) => opened.errors.push(String(error)));
+  page.on("pageerror", (error) => {
+    if (!page.expectedErrors?.test(String(error)))
+      opened.errors.push(String(error));
+  });
   await page.goto(`${server.url}/forgepilot-local/`);
   await ready(page);
   return page;

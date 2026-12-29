@@ -303,3 +303,14 @@ test("large hostile pages are prepared quickly", () => {
     assert.ok(performance.now() - started < 2000, piece);
   }
 });
+
+test("connection hints and parser-made shadow roots are off without internet", () => {
+  const files = {
+    "i.html":
+      '<link href="https://x.test" rel=preconnect><link rel="dns-prefetch" href="//x.test"><div><template shadowrootmode="closed"></template></div>',
+  };
+  const off = buildPreview(files, "i.html", { token: "t" }).html;
+  assert.doesNotMatch(off, /x\.test|<template shadowrootmode/);
+  const on = buildPreview(files, "i.html", { token: "t", allowNetwork: true });
+  assert.match(on.html, /rel=preconnect/);
+});

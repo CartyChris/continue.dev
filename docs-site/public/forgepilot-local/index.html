@@ -8487,7 +8487,11 @@ function buildPreview(files, entry, { token, allowNetwork = false }) {
   if (allowNetwork !== true)
     body = body.replace(/shadowrootmode/gi, "data-shadowroot-off");
   body = body.replace(/<link\b[^>]{0,2000}>/gi, (tag) => {
-    if (!/\bstylesheet\b/i.test(sandboxAttribute(tag, "rel") || "")) return tag;
+    const rel = sandboxAttribute(tag, "rel") || "";
+    // Hints open a connection before anything here could stop them.
+    if (allowNetwork !== true && /preconnect|prefetch|preload/i.test(rel))
+      return "";
+    if (!/\bstylesheet\b/i.test(rel)) return tag;
     const href = sandboxAttribute(tag, "href") || "";
     const path = resolveLocal(files, entry, href);
     if (!path) {
