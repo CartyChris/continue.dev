@@ -584,8 +584,18 @@ async function chatCodeAction(button) {
   const code = block.querySelector("pre").textContent;
   const action = button.dataset.codeAction;
   if (action === "copy") await chatCopy(code);
-  else if (action === "insert") insertAtCursor(code);
-  else if (action === "apply") {
+  else if (action === "insert") {
+    insertAtCursor(code);
+    // Below this width the chat covers the editor.
+    if (state.active && !chatWide.matches)
+      toast(`Inserted into ${state.active}.`, {
+        action: "Show",
+        run: () => {
+          openAssistant(false);
+          openFile(state.active);
+        },
+      });
+  } else if (action === "apply") {
     const path = normalizePath(block.dataset.file) ?? (await chatAskFile());
     if (path)
       await proposeChange({ path, content: code, label: "From the chat" });
@@ -603,11 +613,13 @@ const chatActs = {
   retry: () => chatRetry(),
   branch: (message) => chatBranch(message),
 };
+// Arena and Research show code blocks as well.
+on(document, "click", (event) => {
+  const button = event.target.closest?.("[data-code-action]");
+  if (button) chatCodeAction(button);
+});
 on("#messages", "click", (event) => {
-  const code = event.target.closest("[data-code-action]");
-  if (code) return chatCodeAction(code);
   const button = event.target.closest("[data-chat-act]");
   const message = chatNodeMessages.get(button?.closest(".msg"));
-  if (message) return chatActs[button.dataset.chatAct](message);
-  return undefined;
+  if (message) chatActs[button.dataset.chatAct](message);
 });

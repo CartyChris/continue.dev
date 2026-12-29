@@ -55,6 +55,37 @@ test("builtins and punctuation", () => {
   ]);
 });
 
+test("a name may end in punctuation, and the longest one wins", () => {
+  const odd = { files: { "wow!": "", "lib/wow!!": "", wow: "", "a/x)": "" } };
+  assert.deepEqual(ids("@wow!!!, @wow!, @wow. @wow!?", odd), [
+    ["file", "lib/wow!!"],
+    ["file", "wow!"],
+    ["file", "wow"],
+    ["file", "wow!"],
+  ]);
+  const text = "(@x))";
+  const { items } = parse(text, odd);
+  assert.equal(text.slice(items[0].start, items[0].end), "@x)");
+  assert.deepEqual(ids("@Code?!"), [["builtin", "code"]]);
+});
+
+test("long runs of punctuation do not make it slow", () => {
+  for (const text of [
+    "@" + ".".repeat(200000),
+    "@nope" + "!".repeat(200000),
+    "@src/app.js" + "?!".repeat(100000),
+    "@".repeat(200000),
+    " @.".repeat(66666),
+    "[(".repeat(100000),
+  ]) {
+    const started = performance.now();
+    const { items, unknown } = parse(text);
+    assert.ok(performance.now() - started < 300, text.slice(0, 12));
+    assert.equal(items.length, text.startsWith("@src") ? 1 : 0);
+    if (text.startsWith("@nope")) assert.deepEqual(unknown, ["nope"]);
+  }
+});
+
 test("email addresses and bare @ are not mentions", () => {
   assert.deepEqual(parse("me@site.com a@code @ @..."), {
     items: [],

@@ -89,6 +89,12 @@ const wsRawTags = new Set(["script", "style", "textarea", "title"]);
 function wsHtmlProblems(text) {
   const problems = [];
   const open = [];
+  const counts = new Map(); // tag -> how many of it are open
+  const count = (tag, step = 0) => {
+    const total = (counts.get(tag) ?? 0) + step;
+    if (step) counts.set(tag, total);
+    return total;
+  };
   let line = 1;
   let counted = 0;
   const lineAt = (index) => {
@@ -134,20 +140,23 @@ function wsHtmlProblems(text) {
       });
       return problems;
     }
-    const drawing = open.some((item) => /^(svg|math)$/.test(item.tag));
+    const drawing = count("svg") + count("math") > 0;
     if (name[1]) {
-      const index = open.findLastIndex((item) => item.tag === tag);
-      if (index < 0) {
+      if (!count(tag)) {
         // </p> and </br> without a start make an element of their own.
         if (!wsLooseTags.has(tag))
           problems.push({ line: here, message: `</${tag}> closes nothing.` });
-      } else
-        for (const item of open.splice(index).slice(1))
-          if (!wsLooseTags.has(item.tag))
+      } else {
+        const index = open.findLastIndex((item) => item.tag === tag);
+        for (const [i, item] of open.splice(index).entries()) {
+          count(item.tag, -1);
+          if (i && !wsLooseTags.has(item.tag))
             problems.push({
               line: item.line,
               message: `<${item.tag}> is not closed before </${tag}>.`,
             });
+        }
+      }
     } else if (
       !wsVoidTags.has(tag) &&
       !((drawing || tag === "svg") && text[end - 1] === "/")
@@ -160,7 +169,10 @@ function wsHtmlProblems(text) {
         }
         end = text.indexOf(">", close);
         if (end < 0) break;
-      } else open.push({ tag, line: here });
+      } else {
+        open.push({ tag, line: here });
+        count(tag, 1);
+      }
     }
     at = text.indexOf("<", end);
   }
@@ -280,7 +292,9 @@ async function checkFile(wanted) {
   if (text == null) return `There is no file named ${wanted}.`;
   const { failed, problems } = await wsFindProblems(path, text);
   if (failed) return failed;
-  wsSetProblems("check", path, problems);
+  // The file may have changed while it was checked.
+  if (readFile(state.files, path) === text)
+    wsSetProblems("check", path, problems);
   return problems.length
     ? problems.map((item) => wsProblemText({ path, ...item })).join("\n")
     : `${path}: no problems found.`;

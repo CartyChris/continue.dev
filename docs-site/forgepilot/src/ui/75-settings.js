@@ -199,21 +199,30 @@ on("#dataImport", "click", () => openImport());
 async function panelDeleteAll() {
   stopTask();
   // From here on nothing may write the old state back.
+  const wasReadOnly = store.readOnly;
   store.readOnly = true;
   store.dirty = false;
   clearTimeout(store.timer);
-  sessionKey = "";
+  store.timer = 0;
   if (store.db) {
-    await new Promise((resolve, reject) => {
-      const tx = store.db.transaction("kv", "readwrite");
-      tx.objectStore("kv").clear();
-      tx.oncomplete = resolve;
-      tx.onerror = tx.onabort = () => reject(tx.error);
-    });
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = store.db.transaction("kv", "readwrite");
+        tx.objectStore("kv").clear();
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = () => reject(tx.error);
+      });
+    } catch (error) {
+      // Everything is still there, so go on as before.
+      store.readOnly = wasReadOnly;
+      save();
+      throw error;
+    }
     store.db.close();
     // Emptied already; another open tab may hold up the removal itself.
     indexedDB.deleteDatabase("forgepilot-local");
   }
+  sessionKey = "";
   const keys = Array.from({ length: localStorage.length }, (_, i) =>
     localStorage.key(i),
   );
@@ -257,9 +266,10 @@ on("#deleteEverything", "click", async () => {
   try {
     await panelDeleteAll();
   } catch (_) {
-    toast("Not everything could be deleted. Close other tabs and try again.", {
-      long: true,
-    });
+    toast(
+      `Nothing was deleted: the browser did not allow it. Your work is still here${store.readOnly ? "" : " and still being saved"}. Close other tabs and try again.`,
+      { long: true },
+    );
     return;
   }
   location.reload();

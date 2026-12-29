@@ -150,6 +150,17 @@ const stateSafeUrl = (url) =>
 const stateImageUrl = (image) =>
   stateText(stateIsObject(image) ? image.url : image);
 
+const stateMentions = (raw) =>
+  stateStrings(raw)
+    .slice(0, 50)
+    .map((token) => token.slice(0, 500));
+const stateToolLine = (line) =>
+  Object.fromEntries(
+    Object.entries(line)
+      .filter(([, v]) => ["string", "number", "boolean"].includes(typeof v))
+      .map(([key, v]) => [key, typeof v === "string" ? v.slice(0, 4000) : v]),
+  );
+
 const stateMessages = (raw, fallbackAt) =>
   stateObjects(raw)
     .map((m) => {
@@ -164,12 +175,14 @@ const stateMessages = (raw, fallbackAt) =>
       const images = (Array.isArray(m.images) ? m.images : []).filter((i) =>
         /^data:image\//i.test(stateImageUrl(i)),
       );
-      if (Array.isArray(m.ctx)) out.ctx = stateStrings(m.ctx);
+      if (Array.isArray(m.ctx)) out.ctx = stateMentions(m.ctx);
+      if (["chat", "plan", "edit", "agent"].includes(m.mode)) out.mode = m.mode;
       if (images.length) out.images = images;
-      if (typeof m.model === "string") out.model = m.model;
+      if (typeof m.model === "string") out.model = m.model.slice(0, 200);
       if (typeof m.cost === "number") out.cost = stateNumber(m.cost, 0);
       if (typeof m.reasoning === "string") out.reasoning = m.reasoning;
-      if (Array.isArray(m.tools)) out.tools = stateObjects(m.tools);
+      if (Array.isArray(m.tools))
+        out.tools = stateObjects(m.tools).map(stateToolLine);
       return out;
     })
     .filter(Boolean)
@@ -241,6 +254,35 @@ const stateModels = (raw) =>
         ),
       );
     });
+
+// v2 marked the models it found on the computer only by their name.
+const stateOldLocals = (state, base) => {
+  const { models } = state;
+  const old = new Set(
+    models
+      .filter(
+        ({ id, name }) =>
+          !id.startsWith("local/") && /^(?:Ollama|Local) · /.test(name ?? ""),
+      )
+      .map((m) => m.id),
+  );
+  const fix = (id) => (old.has(id) ? `local/${id}` : id);
+  const known = new Set(models.map((m) => m.id));
+  const main = fix(state.selectedModel);
+  const isLocal = main.startsWith("local/") && main !== "local/ollama";
+  return {
+    ...state,
+    models: models
+      .filter(({ id }) => !old.has(id) || !known.has(fix(id)))
+      .map((m) => (old.has(m.id) ? { ...m, id: fix(m.id) } : m)),
+    selectedModel: isLocal ? base.selectedModel : state.selectedModel,
+    localModel: state.localModel || (isLocal ? main.slice(6) : ""),
+    fallbackModel: fix(state.fallbackModel),
+    autocompleteModel: fix(state.autocompleteModel),
+    judgeModel: fix(state.judgeModel),
+    agents: state.agents.map((a) => ({ ...a, model: fix(a.model) })),
+  };
+};
 
 // Lists that a workspace file may also carry.
 const stateLists = {
@@ -344,7 +386,8 @@ export function loadState(raw, defaults) {
       warning: "Your saved work could not be read, so a fresh project opened.",
     };
 
-  const state = { ...base };
+  let state = { ...base };
+  const isOld = !(saved.version >= 3);
   for (const [key, value] of Object.entries(base)) {
     if (Object.hasOwn(stateEnums, key)) {
       if (stateEnums[key].includes(saved[key])) state[key] = saved[key];
@@ -367,13 +410,15 @@ export function loadState(raw, defaults) {
   if (!state.agents.length) state.agents = base.agents;
   const models = stateModels(saved.models);
   if (models.length) state.models = models;
+  if (isOld) state = stateOldLocals(state, base);
   state.history = stateHistory(saved.history);
-  for (const key of ["pinned", "openTabs", "ctx"])
+  for (const key of ["pinned", "openTabs"])
     state[key] = stateStrings(saved[key]);
+  state.ctx = stateMentions(saved.ctx);
   state.settings = stateSettings(
     stateIsObject(saved.settings) ? saved.settings : {},
     base.settings,
-    !(saved.version >= 3),
+    isOld,
   );
 
   let lost = 0;
@@ -401,7 +446,23 @@ const stateGuardedSettings = [
   "previewNetwork",
 ];
 const stateGuarded = ["rememberKey", "provider", "ollamaUrl", "models"];
+// Text that tells the model what to do, so a file never brings it in unasked.
+const stateExtras = ["rules", "agents", "prompts"];
 
+/** The entries of `theirs` that are not in `mine` word for word. */
+const stateNew = (theirs, mine) => {
+  const known = new Set(mine.map((v) => JSON.stringify(v)));
+  return theirs.filter((v) => {
+    const text = JSON.stringify(v);
+    return !known.has(text) && known.add(text);
+  });
+};
+
+/**
+ * { state, notes, extras }: the file's project in place of the current one,
+ * what was kept instead, and the file's own rules, agents and prompts, for
+ * addExtras() when the person wants them.
+ */
 export function importWorkspace(raw, current) {
   let file;
   try {
@@ -444,15 +505,39 @@ export function importWorkspace(raw, current) {
     undoStack: {},
     ctx: [],
   };
+  const extras = {};
   for (const [key, clean] of Object.entries(stateLists))
-    if (Array.isArray(file[key])) state[key] = clean(file[key]);
-  if (!state.agents.length) state.agents = current.agents;
+    if (stateExtras.includes(key))
+      extras[key] = stateNew(clean(file[key]), clean(current[key]));
+    else if (Array.isArray(file[key])) state[key] = clean(file[key]);
+  extras.rules = extras.rules.filter((rule) => rule.trim());
   const sessions = stateSessionsOf(file);
   if (Array.isArray(file.sessions) || sessions.length) {
     state.sessions = sessions;
     state.sessionId = file.sessionId;
   }
-  return { state: stateConsistent(state), notes };
+  return { state: stateConsistent(state), notes, extras };
+}
+
+/** Adds the extras of a workspace file; nothing is replaced or put to use. */
+export function addExtras(state, { rules, agents, prompts }) {
+  const add = (mine, theirs) => {
+    const list = [...mine];
+    const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    for (const item of theirs) {
+      let { name } = item;
+      for (let n = 1; list.some((v) => same(v.name, name)); n++)
+        name = `${item.name} (imported${n > 1 ? ` ${n}` : ""})`;
+      list.push({ ...item, name });
+    }
+    return list;
+  };
+  return {
+    ...state,
+    rules: [...state.rules, ...rules.filter((r) => !state.rules.includes(r))],
+    agents: add(state.agents, agents),
+    prompts: add(state.prompts, prompts),
+  };
 }
 
 // Lists what goes in, so a key or a private address can never slip out.

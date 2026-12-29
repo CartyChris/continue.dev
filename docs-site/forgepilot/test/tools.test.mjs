@@ -242,10 +242,6 @@ test("list, search and view_diff", async () => {
     /a\.js:2:1: y/,
   );
   assert.match(await runTool("search_files", { query: "q" }, env), /No match/);
-  assert.match(
-    await runTool("search_files", { query: "(", regex: true }, env),
-    /^Error: /,
-  );
   assert.match(await runTool("view_diff", {}, env), /No changes/);
   await runTool("write_file", { path: "a.js", content: "x\nz\n" }, env);
   await runTool("delete_file", { path: "b/c.css" }, env);
@@ -254,6 +250,79 @@ test("list, search and view_diff", async () => {
   assert.match(diff, /^-y$/m);
   assert.match(diff, /^\+z$/m);
   assert.match(diff, /b\/c\.css.*deleted/);
+});
+
+test("a pattern is searched by the page, which can stop it, or refused", async () => {
+  const env = makeEnv({ "a.js": "x1" });
+  const search = (args) => runTool("search_files", args, env);
+  const evil = "(a+)+$";
+  assert.match(
+    await search({ query: evil, regex: true }),
+    /^Error: .*not available here/,
+  );
+  assert.match(await search({ query: "x", regex: false }), /a\.js:1:1: x1/);
+  const asked = [];
+  env.searchRegex = async (...args) => {
+    asked.push(args);
+    return { hits: [{ path: "a.js", line: 1, column: 2, text: "x1" }] };
+  };
+  assert.equal(
+    await search({ query: "\\d", regex: true, glob: "*.js" }),
+    "a.js:1:2: x1",
+  );
+  assert.deepEqual(asked, [[env.files, "\\d", { include: "*.js" }]]);
+  env.searchRegex = async () => ({ hits: [], error: "That takes too long." });
+  assert.equal(
+    await search({ query: evil, regex: true }),
+    "Error: That takes too long.",
+  );
+});
+
+test("a path filter of any length or shape is answered quickly", async () => {
+  const files = { [`${"a".repeat(250)}/b`]: "x" };
+  const started = performance.now();
+  const glob = `${"*a".repeat(90)}c`;
+  assert.match(
+    await runTool("list_files", { glob }, makeEnv(files)),
+    /No file/,
+  );
+  assert.match(
+    await runTool("search_files", { query: "x", glob }, makeEnv(files)),
+    /No match/,
+  );
+  assert.match(
+    await runTool("list_files", { glob: "*a".repeat(500) }, makeEnv(files)),
+    /^Error: .*"glob" must be at most 200 characters/,
+  );
+  assert.ok(performance.now() - started < 500);
+});
+
+test("a write cannot make a file and a folder, or two spellings, of one name", async () => {
+  const files = { "src/App.js": "1", "README.md": "2" };
+  const env = makeEnv(files);
+  for (const [name, args, reason] of [
+    ["write_file", { path: "src", content: "" }, /src is a folder/],
+    [
+      "write_file",
+      { path: "README.md/x", content: "" },
+      /README\.md is a file/,
+    ],
+    ["write_file", { path: "src/app.js", content: "" }, /capital letters/],
+    ["rename_file", { from: "README.md", to: "src" }, /src is a folder/],
+    ["rename_file", { from: "README.md", to: "src/app.js" }, /capital letters/],
+    ["rename_file", { from: "README.md", to: "src/App.js" }, /already exists/],
+  ]) {
+    const result = await runTool(name, args, env);
+    assert.match(result, /^Error: /, JSON.stringify(args));
+    assert.match(result, reason);
+    assert.match(previewTool(name, args, files).error, reason);
+  }
+  assert.equal(env.files, files);
+  // Another spelling of its own name, and its own folder, are free.
+  await runTool("rename_file", { from: "README.md", to: "readme.md" }, env);
+  await runTool("write_file", { path: "src/App.js", content: "3" }, env);
+  await runTool("rename_file", { from: "src/App.js", to: "src" }, env);
+  assert.deepEqual({ ...env.files }, { "readme.md": "2", src: "3" });
 });
 
 test("writes go through setFiles, or are refused", async () => {

@@ -200,7 +200,7 @@ function openPalette() {
   };
   input.addEventListener("input", draw);
   input.addEventListener("keydown", (event) => {
-    if (event.isComposing) return;
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown") mark(current + 1);
     else if (event.key === "ArrowUp") mark(current - 1);
     else if (event.key === "Enter") run(found[current]);
@@ -254,7 +254,8 @@ function paletteShortcuts() {
 const paletteTyping = (target) =>
   Boolean(target.closest?.("input, textarea, select, [contenteditable]"));
 on(document, "keydown", (event) => {
-  if (event.defaultPrevented || event.isComposing || event.altKey) return;
+  if (event.defaultPrevented || event.altKey) return;
+  if (event.isComposing || event.keyCode === 229) return;
   const { key, ctrlKey, metaKey, shiftKey, target } = event;
   const typing = paletteTyping(target);
   const dialog = $("dialog[open]");

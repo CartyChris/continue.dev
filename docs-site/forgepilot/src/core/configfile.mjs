@@ -64,8 +64,7 @@ export function exportConfig(state) {
     .map((m) => {
       const name = configText(m.name, CONFIG_NAME) || m.id;
       const isPlaceholder = m.id === "local/ollama";
-      // Models found on the local runtime are only marked in their name.
-      const isLocal = isPlaceholder || /^(Ollama|Local) · /.test(name);
+      const isLocal = m.id.startsWith("local/");
       const roles = [];
       if (m.id === selectedModel || m.id !== autocompleteModel)
         roles.push("chat", "edit", "apply");
@@ -73,7 +72,8 @@ export function exportConfig(state) {
       return {
         name,
         provider: isLocal ? "ollama" : "openrouter",
-        model: isPlaceholder ? "AUTODETECT" : m.id,
+        // "local/" is only our own mark; Ollama does not know it.
+        model: isPlaceholder ? "AUTODETECT" : m.id.replace(/^local\//, ""),
         roles,
         defaultCompletionOptions: configOptions({
           ...state.settings,
@@ -90,7 +90,7 @@ export function exportConfig(state) {
     docs: configList(state.docs)
       .filter((d) => configUrl(d?.url))
       .map((d) => ({
-        name: configText(d.name, CONFIG_NAME) || configUrl(d.url).hostname,
+        name: configText(d.title, CONFIG_NAME) || configUrl(d.url).hostname,
         startUrl: d.url,
       })),
     prompts: configList(state.prompts)

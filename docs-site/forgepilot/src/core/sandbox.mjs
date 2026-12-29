@@ -276,30 +276,55 @@ function sandboxPreviewBoot(token, online) {
     }
     const banned =
       "iframe, frame, object, embed, link[rel~='preconnect' i], link[rel~='dns-prefetch' i], link[rel~='prefetch' i], link[rel~='preload' i], link[rel~='modulepreload' i]";
+    // Kept from before the page's own code runs, which could replace them.
+    const { matches, querySelectorAll, remove } = Element.prototype;
+    const inFragment = DocumentFragment.prototype.querySelectorAll;
+    const Observer = MutationObserver;
+    const observe = Observer.prototype.observe;
+    const call = Function.prototype.call.bind(Function.prototype.call);
     const sweep = (node) => {
       if (node.nodeType !== 1 && node.nodeType !== 11) return;
-      if (node.matches?.(banned)) {
+      if (node.nodeType === 1 && call(matches, node, banned)) {
         send("console", "warn", [
           `Removed <${node.localName}>: it only works with internet allowed.`,
         ]);
-        node.remove();
+        call(remove, node);
         return;
       }
-      for (const inner of node.querySelectorAll(banned)) sweep(inner);
+      const find = node.nodeType === 1 ? querySelectorAll : inFragment;
+      for (const inner of call(find, node, banned)) sweep(inner);
     };
-    const watch = (root) =>
-      new MutationObserver((records) => {
+    const watch = (root) => {
+      const observer = new Observer((records) => {
         for (const record of records) {
           if (record.type === "attributes") sweep(record.target);
           else for (const node of record.addedNodes) sweep(node);
         }
-      }).observe(root, {
+      });
+      call(observe, observer, root, {
         childList: true,
         subtree: true,
         attributes: true,
         attributeFilter: ["rel"],
       });
+    };
     watch(document);
+    // A closed shadow root made by the parser can't be watched, so there are
+    // none: buildPreview() renames the attribute, and so does this at run time.
+    const flat = (html) =>
+      String(html).replace(/shadowrootmode/gi, "data-shadowroot-off");
+    const wrap = (target, name) => {
+      const original = target?.[name];
+      if (typeof original !== "function") return;
+      target[name] = function wrapped(...values) {
+        return original.call(this, ...values.map(flat));
+      };
+    };
+    wrap(Document.prototype, "write");
+    wrap(Document.prototype, "writeln");
+    wrap(Document, "parseHTMLUnsafe");
+    wrap(Element.prototype, "setHTMLUnsafe");
+    wrap(ShadowRoot.prototype, "setHTMLUnsafe");
     const attach = Element.prototype.attachShadow;
     Element.prototype.attachShadow = function attachShadow(options) {
       const root = attach.call(this, options);
@@ -364,6 +389,8 @@ export function buildPreview(files, entry, { token, allowNetwork = false }) {
   };
 
   let body = String(files[entry] ?? "").replace(/^\s*<!doctype[^>]*>/i, "");
+  if (allowNetwork !== true)
+    body = body.replace(/shadowrootmode/gi, "data-shadowroot-off");
   body = body.replace(/<link\b[^>]{0,2000}>/gi, (tag) => {
     if (!/\bstylesheet\b/i.test(sandboxAttribute(tag, "rel") || "")) return tag;
     const href = sandboxAttribute(tag, "href") || "";

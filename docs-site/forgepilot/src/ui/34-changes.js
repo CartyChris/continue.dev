@@ -659,11 +659,9 @@ async function editFileWithAI(path, instruction, options = {}) {
     changesSay(message, actions);
     // The chat has its own Try again.
     if (reply)
-      reply.fail(
-        message,
-        partial,
-        actions.filter(({ label }) => label !== "Try again"),
-      );
+      reply.fail(message, partial, {
+        buttons: actions.filter(({ label }) => label !== "Try again"),
+      });
     else toast(message, { long: true });
     return false;
   };

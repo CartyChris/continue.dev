@@ -78,13 +78,9 @@ async function panelSaveFile(name, text, type) {
 }
 
 /* ---------- which models there are ---------- */
-const panelIsLocal = (model) =>
-  model.id.startsWith("local/")
-    ? model.id !== "local/ollama"
-    : /^(Ollama|Local) · /.test(model.name || "");
-/** v2 stored detected models without "local/" in front of their id. */
-const panelLocalModel = (model) =>
-  model.id.startsWith("local/") ? model : { ...model, id: `local/${model.id}` };
+/** Only the id counts: anyone can call a model "Ollama · something". */
+const panelIsLocal = ({ id }) =>
+  id.startsWith("local/") && id !== "local/ollama";
 /** The id of the main model as the lists show it, "" when none is chosen. */
 const panelMainId = () => {
   if (state.provider === "openrouter") return state.selectedModel;
@@ -112,6 +108,7 @@ function panelPickModel(role, id) {
       : { ...state, provider: "openrouter", selectedModel: id };
     if (activeAgent()?.model)
       note = ` The agent "${activeAgent().name}" keeps its own model.`;
+    chatFollowMainModel();
   }
   if (!isLocal && !sessionKey) note += " Add your OpenRouter key to use it.";
   save();
@@ -288,7 +285,7 @@ async function panelCatalogFetch(quiet) {
     if (!found.size) throw new Error("OpenRouter sent an empty list.");
     // Read the state only now: local models may have been found meanwhile.
     const builtIn = defaults.models.filter((m) => !found.has(m.id));
-    const local = state.models.filter(panelIsLocal).map(panelLocalModel);
+    const local = state.models.filter(panelIsLocal);
     state = { ...state, models: [...found.values(), ...builtIn, ...local] };
     localSet(panelCatalogAtKey, String(Date.now()));
     save();
@@ -425,31 +422,6 @@ async function panelLocalDetect() {
   toast(text);
   return models.length;
 }
-/** v2 kept a detected model as the main one, without "local/". */
-when("boot", () => {
-  const chosen = state.selectedModel;
-  const info = modelInfo(chosen);
-  const wasLocal =
-    (chosen.startsWith("local/") && chosen !== "local/ollama") ||
-    (info && panelIsLocal(info));
-  if (
-    !wasLocal &&
-    !state.models.some((m) => panelIsLocal(m) && !m.id.startsWith("local/"))
-  )
-    return;
-  state = {
-    ...state,
-    models: state.models.map((m) => (panelIsLocal(m) ? panelLocalModel(m) : m)),
-    ...(wasLocal
-      ? {
-          selectedModel: defaults.selectedModel,
-          localModel: state.localModel || chosen.replace(/^local\//, ""),
-        }
-      : {}),
-  };
-  save();
-  render();
-});
 
 /* ---------- the key ---------- */
 let panelKeyReplacing = false;
@@ -521,6 +493,7 @@ async function panelKeyTest() {
 }
 on("#saveKey", "click", panelKeySave);
 on("#openRouterKey", "keydown", (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "Enter") panelKeySave();
 });
 on("#replaceKey", "click", () => {
@@ -667,6 +640,9 @@ renderers.models = () => {
         ? "A key is saved"
         : "";
   $("#rememberKey").checked = state.rememberKey;
+  // All pages of one account share this address, and with it the storage.
+  const isShared = location.hostname.endsWith(".github.io");
+  $("#sharedAddress").classList.toggle("hidden", !isShared);
   const address = $("#ollamaUrl");
   if (document.activeElement !== address)
     address.value = panelLocalAddress(state.ollamaUrl)?.base ?? state.ollamaUrl;

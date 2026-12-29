@@ -1,14 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import {
   buildTree,
-  globToRegExp,
+  globMatcher,
   hasFile,
   normalizePath,
+  pathClash,
   readFile,
   renameFile,
   replaceAll,
   searchFiles,
+  searchWorkerSource,
   withFile,
   withoutFile,
 } from "../src/core/workspace.mjs";
@@ -92,7 +95,7 @@ test("buildTree nests, puts folders first and sorts naturally", () => {
   assert.equal(tree.children[0].children[0].name, "a");
 });
 
-test("globToRegExp", () => {
+test("globMatcher", () => {
   for (const [glob, yes, no] of [
     ["*.js", ["a.js"], ["a/b.js", "ajs"]],
     ["**/*.js", ["a.js", "a/b/c.js"], ["a.ts"]],
@@ -101,10 +104,70 @@ test("globToRegExp", () => {
     ["*.{js,t?}", ["a.js", "a.ts"], ["a.css"]],
     ["a{b", ["a{b"], ["ab"]],
     ["a(b)+[c].$", ["a(b)+[c].$"], ["ab"]],
+    ["a}b{c}", ["a}b{c}"], ["abc"]],
+    ["a,b", ["a,b"], ["a", "b"]],
+    ["{a,{b,c}d}.js", ["a.js", "bd.js", "cd.js"], ["b.js", "ad.js"]],
+    ["{src/**/,}*.js", ["a.js", "src/a.js", "src/x/a.js"], ["lib/a.js"]],
+    ["a**b", ["ab", "a/x/b"], ["a/x/bc"]],
+    ["**/a/**", ["a/b", "x/a/b"], ["xa/b", "a"]],
+    ["?.js", ["\u{1f600}.js"], ["ab.js"]],
+    ["*", ["a"], ["a/b"]],
   ]) {
-    for (const p of yes) assert.match(p, globToRegExp(glob));
-    for (const p of no) assert.doesNotMatch(p, globToRegExp(glob));
+    for (const p of yes) assert.ok(globMatcher(glob)(p), `${glob} ${p}`);
+    for (const p of no) assert.ok(!globMatcher(glob)(p), `${glob} ${p}`);
   }
+});
+
+test("no glob can take long", () => {
+  const path = `${"a".repeat(250)}/b`;
+  const started = performance.now();
+  for (const glob of [
+    `${"*a".repeat(90)}c`,
+    `${"**/".repeat(60)}c`,
+    `${"{a,a}".repeat(39)}c`,
+    `${"{*,**}".repeat(33)}c`,
+  ])
+    assert.equal(globMatcher(glob)(path), false, glob.slice(0, 10));
+  assert.ok(performance.now() - started < 500);
+});
+
+test("pathClash says why a new name cannot stand beside the others", () => {
+  const files = { "src/App.js": "1", "README.md": "2" };
+  for (const free of ["src/b.js", "src.js", "README.md.txt", "a/README.md"])
+    assert.equal(pathClash(files, free), null, free);
+  for (const [path, reason] of [
+    ["src/App.js", /^src\/App\.js already exists\.$/],
+    ["./src//App.js", /^src\/App\.js already exists\.$/],
+    ["src/app.js", /src\/App\.js already exists.*capital letters/],
+    ["readme.MD", /README\.md already exists.*capital letters/],
+    ["src", /^src is a folder\.$/],
+    ["SRC", /^SRC is a folder\.$/],
+    ["README.md/a.js", /^README\.md is a file/],
+    ["readme.md/a.js", /^README\.md is a file/],
+    ["../a.js", /cannot be used/],
+    ["__proto__", /cannot be used/],
+  ])
+    assert.match(pathClash(files, path) ?? "", reason, path);
+});
+
+test("the search worker's code stands on its own", () => {
+  const sent = [];
+  const world = vm.createContext({ postMessage: (data) => sent.push(data) });
+  vm.runInContext(searchWorkerSource(), world);
+  const ask = (...data) => {
+    world.onmessage({ data });
+    return JSON.parse(JSON.stringify(sent.at(-1)));
+  };
+  const options = { regex: true, include: "**/*.{css,js}" };
+  assert.deepEqual(
+    ask("searchFiles", project, "t.o", options),
+    searchFiles(project, "t.o", options),
+  );
+  assert.equal(
+    ask("replaceAll", project, "(x)\\.y", "$1", options).files["b/c.css"],
+    "x two",
+  );
+  assert.match(ask("searchFiles", project, "(", options).error, /Invalid/);
 });
 
 const project = {

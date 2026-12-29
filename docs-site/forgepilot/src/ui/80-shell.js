@@ -233,9 +233,21 @@ renderers.side = () => {
     ? `this chat, limit ${money(limit)}`
     : "this chat";
 };
+const shellProblemButton = make("button", {
+  type: "button",
+  class: "secondary hidden",
+  id: "statusAction",
+  onclick: () => store.problem?.run?.(),
+});
+$(".status").append(shellProblemButton);
 renderers.busy = () => {
   const { task } = running;
-  const text = task ? `${task.label} is running` : "Ready";
+  const { problem } = store;
+  const text = problem?.text ?? (task ? `${task.label} is running` : "Ready");
+  $(".status").classList.toggle("problem", Boolean(problem));
+  $("#appRoot").classList.toggle("has-problem", Boolean(problem));
+  shellProblemButton.classList.toggle("hidden", !problem?.action);
+  shellProblemButton.textContent = problem?.action ?? "";
   $("#statusDot").classList.toggle("busy", Boolean(task));
   // Screen readers say it again on every write, so write only what is new.
   if ($("#statusText").textContent !== text)

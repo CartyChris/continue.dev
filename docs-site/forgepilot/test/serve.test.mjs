@@ -108,6 +108,29 @@ test("answers without streaming, with errors, and when unscripted", async (t) =>
   assert.equal((await ask(server, {})).status, 500);
 });
 
+test("holds back the rest of a reply until its gate opens", async (t) => {
+  const server = await start(t);
+  let open;
+  const gate = new Promise((resolve) => (open = resolve));
+  server.replies.push({ content: "first", gate, rest: " second" });
+  const reply = await ask(server, { stream: true });
+  const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
+  assert.match((await reader.read()).value, /"first"/);
+
+  let arrived = false;
+  let text = "";
+  const end = (async () => {
+    for (let part; !(part = await reader.read()).done; arrived = true)
+      text += part.value;
+  })();
+  await (await fetch(`${server.url}/v1/models`)).text();
+  assert.equal(arrived, false, "a whole other request fits in between");
+  open();
+  await end;
+  assert.match(text, /" second"/);
+  assert.match(text, /\[DONE\]/);
+});
+
 test("lists models and allows other origins", async (t) => {
   const server = await start(t);
   const tags = await fetch(`${server.url}/api/tags`);

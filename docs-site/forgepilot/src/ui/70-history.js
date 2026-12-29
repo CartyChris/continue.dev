@@ -65,6 +65,13 @@ function panelLedgerUpdate() {
   }
   panelLedgerSeen = history[0] ?? null;
 }
+/** Count a request that is not in the history, like a code suggestion. */
+function panelLedgerCount(model, cost) {
+  panelLedgerUpdate();
+  panelLedgerAdd(panelDay(), model, cost);
+  panelLedgerSave();
+  render("history");
+}
 const panelLedgerSum = (from) =>
   panelLedger
     .filter(([day]) => day >= from)

@@ -1,11 +1,48 @@
 /* Workspace: search and replace in all files. */
-const wsSearch = { regex: false, exact: false, timer: 0 };
+const wsSearch = { regex: false, exact: false, timer: 0, run: 0 };
 const wsMatches = (count) => (count === 1 ? "1 match" : `${count} matches`);
 const wsSearchOptions = () => ({
   regex: wsSearch.regex,
   caseSensitive: wsSearch.exact,
   include: $("#wsSearchInclude").value.trim() || undefined,
 });
+/**
+ * searchFiles() or replaceAll() with a pattern, in a worker: some patterns
+ * would keep this page busy for hours, and a worker can be stopped. Resolves to
+ * what the function returns.
+ */
+function wsInWorker(name, files, ...args) {
+  return new Promise((resolve) => {
+    const code = new Blob([searchWorkerSource()], { type: "text/javascript" });
+    const url = URL.createObjectURL(code);
+    let worker = null;
+    const end = (result) => {
+      clearTimeout(timer);
+      worker?.terminate();
+      URL.revokeObjectURL(url);
+      resolve(result);
+    };
+    const fail = (error) => end({ hits: [], files, changed: [], error });
+    const timer = setTimeout(
+      () => fail("That pattern takes too long. Make it simpler."),
+      800,
+    );
+    const broken = () =>
+      fail("Patterns do not work in this browser. Search for plain text.");
+    try {
+      worker = new Worker(url);
+      worker.onmessage = ({ data }) => end(data);
+      worker.onerror = broken;
+      worker.postMessage([name, files, ...args]);
+    } catch (_) {
+      broken();
+    }
+  });
+}
+/** For the agent: searchFiles() with a pattern. */
+const wsSearchRegex = (files, query, options) =>
+  wsInWorker("searchFiles", files, query, { ...options, regex: true });
+
 /** The line of a hit, cut to the part around it, with the match marked. */
 function wsHitText(hit, query) {
   const from = Math.max(0, hit.column - 1);
@@ -24,8 +61,10 @@ function wsHitText(hit, query) {
   );
   return line;
 }
-function wsRunSearch() {
+async function wsRunSearch() {
   clearTimeout(wsSearch.timer);
+  wsSearch.run += 1;
+  const { run } = wsSearch;
   const query = $("#wsSearchText").value;
   const list = $("#wsResults");
   const note = $("#wsSearchNote");
@@ -34,10 +73,14 @@ function wsRunSearch() {
     note.textContent = "";
     return;
   }
-  const { hits, truncated, error } = searchFiles(state.files, query, {
-    ...wsSearchOptions(),
-    limit: 300,
-  });
+  const options = { ...wsSearchOptions(), limit: 300 };
+  // A mistake in a pattern is told at once.
+  const { error: mistake } = searchFiles({}, query, options);
+  const { hits, truncated, error } =
+    options.regex && !mistake
+      ? await wsSearchRegex(state.files, query, options)
+      : searchFiles(state.files, query, options);
+  if (run !== wsSearch.run) return;
   if (error) {
     list.replaceChildren();
     note.textContent = error;
@@ -88,8 +131,12 @@ async function wsReplaceEverywhere() {
   }
   const text = $("#wsSearchReplace").value;
   const options = wsSearchOptions();
-  const plan = () => replaceAll(state.files, query, text, options);
-  const first = plan();
+  const plan = (files) =>
+    options.regex
+      ? wsInWorker("replaceAll", files, query, text, options)
+      : replaceAll(files, query, text, options);
+  let first = plan(state.files);
+  if (options.regex) first = await first;
   const count = ({ changed }) => changed.reduce((n, item) => n + item.count, 0);
   if (first.error) {
     toast(first.error, { long: true });
@@ -112,7 +159,12 @@ async function wsReplaceEverywhere() {
   );
   if (!yes) return;
   // The files may have changed while the question was open.
-  const now = plan();
+  const { files } = state;
+  const now = await plan(files);
+  if (state.files !== files) {
+    toast("The files changed in the meantime. Nothing was replaced.");
+    return;
+  }
   if (now.error || !now.changed.length) {
     toast(now.error || "Nothing found to replace.");
     return;
@@ -126,7 +178,8 @@ async function wsReplaceEverywhere() {
 for (const id of ["#wsSearchText", "#wsSearchInclude"]) {
   on(id, "input", wsSearchSoon);
   on(id, "keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) wsRunSearch();
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter") wsRunSearch();
   });
 }
 for (const [id, key] of [

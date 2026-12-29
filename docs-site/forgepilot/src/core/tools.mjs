@@ -1,6 +1,6 @@
 import { diffHunks } from "./diff.mjs";
-import { globToRegExp, hasFile, normalizePath } from "./workspace.mjs";
-import { renameFile, searchFiles } from "./workspace.mjs";
+import { globMatcher, hasFile, normalizePath } from "./workspace.mjs";
+import { pathClash, renameFile, searchFiles } from "./workspace.mjs";
 import { withFile, withoutFile } from "./workspace.mjs";
 
 // The agent's tools. Arguments come from a model, so every one is checked
@@ -27,7 +27,10 @@ const toolLine = (description) => ({
   description,
 });
 const toolPath = toolText("Path relative to the project, like src/app.js");
-const toolGlob = toolText("Path filter such as **/*.js or src/**");
+const toolGlob = {
+  ...toolText("Path filter such as **/*.js or src/**"),
+  maxLength: 200,
+};
 
 export const TOOL_DEFS = [
   toolDef(
@@ -166,6 +169,8 @@ function toolCheck(schema, value, label) {
     if (typeof value !== type) bad(`must be a ${type}`);
     if (type === "string" && value.length < (schema.minLength ?? 0))
       bad("must not be empty");
+    if (type === "string" && value.length > (schema.maxLength ?? Infinity))
+      bad(`must be at most ${schema.maxLength} characters`);
     return value;
   }
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -370,6 +375,11 @@ function toolExisting(files, p) {
   return path;
 }
 
+function toolFree(files, path) {
+  const clash = pathClash(files, path);
+  if (clash) throw new Error(clash);
+}
+
 /** What a call would do; throws with a message for the model. */
 function toolPlan(name, raw, files) {
   const { args, error } = parseToolArgs(name, raw);
@@ -378,6 +388,7 @@ function toolPlan(name, raw, files) {
   if (name === "write_file") {
     const path = toolCleanPath(args.path);
     const exists = hasFile(files, path);
+    if (!exists) toolFree(files, path);
     return {
       ...plan,
       title: `${exists ? "Replace" : "Create"} ${path}`,
@@ -391,6 +402,7 @@ function toolPlan(name, raw, files) {
   if (name === "rename_file") {
     const from = toolExisting(files, args.from);
     const to = toolCleanPath(args.to);
+    toolFree(withoutFile(files, from), to);
     const next = renameFile(files, from, to);
     return {
       ...plan,
@@ -492,8 +504,13 @@ function toolDiff(baseline, files) {
   return parts.join("\n") || "No changes since the run began.";
 }
 
-function toolSearch(files, { query, regex, glob }) {
-  const found = searchFiles(files, query, { regex, include: glob });
+async function toolSearch(files, { query, regex, glob }, searchRegex) {
+  if (regex && typeof searchRegex !== "function")
+    throw new Error(
+      "Searching with a regex is not available here. Search for plain text.",
+    );
+  const search = regex ? searchRegex : searchFiles;
+  const found = await search(files, query, { include: glob });
   if (found.error) throw new Error(found.error);
   const rows = found.hits.map(({ path, line, column, text }) => {
     const from = column > 200 ? column - 41 : 0;
@@ -524,8 +541,8 @@ async function toolDispatch(name, raw, env) {
   };
   if (name === "read_file") return toolRead(files[path], path, args);
   if (name === "list_files") {
-    const filter = args.glob ? globToRegExp(args.glob) : /^/;
-    const paths = Object.keys(files).filter((p) => filter.test(p));
+    const matches = args.glob ? globMatcher(args.glob) : () => true;
+    const paths = Object.keys(files).filter((p) => matches(p));
     return (
       paths
         .sort()
@@ -533,7 +550,7 @@ async function toolDispatch(name, raw, env) {
         .join("\n") || "No files match."
     );
   }
-  if (name === "search_files") return toolSearch(files, args);
+  if (name === "search_files") return toolSearch(files, args, env.searchRegex);
   if (name === "view_diff") return toolDiff(env.baseline, files);
   if (name === "check_file") return need("checkFile")(path);
   if (name === "run_js")
@@ -546,6 +563,8 @@ async function toolDispatch(name, raw, env) {
  * Runs one call and resolves to text for the model; never rejects.
  * env.runCode({ path, code }), env.checkFile(path) and env.askUser(question)
  * give text. env.setFiles gets the new files and `{ tool, paths }`.
+ * env.searchRegex(files, query, { include }) resolves to what searchFiles
+ * returns; it must be able to stop, as a model can write an endless pattern.
  */
 export async function runTool(name, args, env) {
   try {

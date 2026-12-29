@@ -1,5 +1,5 @@
 // A tiny indexedDB: one store, enough for the app, with faults on request.
-// faults: { open, get, put } hold an Error to fail with, or "hang".
+// faults: { open, get, put, clear } hold an Error to fail with, or "hang".
 export function fakeIndexedDB(records = new Map(), faults = {}) {
   const settle = (request, work) => {
     queueMicrotask(() => {
@@ -19,6 +19,7 @@ export function fakeIndexedDB(records = new Map(), faults = {}) {
   };
   let opened = 0;
   return {
+    deleteDatabase() {},
     records,
     faults,
     get opened() {
@@ -60,6 +61,17 @@ export function fakeIndexedDB(records = new Map(), faults = {}) {
                     tx.onerror?.();
                   } else {
                     records.set(key, value);
+                    tx.oncomplete?.();
+                  }
+                });
+              },
+              clear() {
+                queueMicrotask(() => {
+                  if (faults.clear) {
+                    tx.error = faults.clear;
+                    tx.onerror?.();
+                  } else {
+                    records.clear();
                     tx.oncomplete?.();
                   }
                 });

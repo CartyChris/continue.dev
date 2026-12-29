@@ -219,6 +219,70 @@ test("both Stop buttons show while a task runs, and stop it", async (t) => {
   clean(page);
 });
 
+test("work that is not saved stays in the status line until solved", async (t) => {
+  const page = await boot(t);
+  const status = () => page.$("#statusText").textContent;
+  const button = page.$("#statusAction");
+  const shown = () => !button.classList.contains("hidden");
+  assert.ok(!shown());
+  page.window.ran = 0;
+  page.app.run(
+    'storeProblem("Nothing is saved.", "Reload", () => { ran += 1; })',
+  );
+  assert.equal(status(), "Nothing is saved.");
+  assert.ok(shown());
+  assert.equal(button.textContent, "Reload");
+  assert.ok(page.$(".status").classList.contains("problem"));
+  assert.ok(page.$("#appRoot").classList.contains("has-problem"));
+  button.click();
+  assert.equal(page.window.ran, 1);
+
+  // A task does not hide it, and neither does drawing everything again.
+  page.app.run('globalThis.task = beginTask("The agent")');
+  page.app.render();
+  assert.equal(status(), "Nothing is saved.");
+  assert.ok(!page.$("#topStop").classList.contains("hidden"));
+  page.window.task.end();
+
+  page.app.store.problem = null;
+  page.app.render("busy");
+  assert.equal(status(), "Ready");
+  assert.ok(!shown());
+  assert.ok(!page.$(".status").classList.contains("problem"));
+  assert.ok(!page.$("#appRoot").classList.contains("has-problem"));
+  clean(page);
+});
+
+// The DOM here has no layout. A track that is `1fr` or left out grows with the
+// longest word in it, which is what pushed panels out of the screen.
+test("no grid can be widened by a long word", async () => {
+  const sheets = ["styles.css", ...["20-chat", "30-agent", "80-shell"]].map(
+    (name) => (name.endsWith(".css") ? name : `styles/${name}.css`),
+  );
+  const rules = [];
+  for (const sheet of sheets) {
+    const url = new URL(`../src/${sheet}`, import.meta.url);
+    const css = (await readFile(url, "utf8")).replace(/\/\*[^]*?\*\//g, "");
+    for (const [, selectors, body] of css.matchAll(/([^{};]+)\{([^{}]*)\}/g))
+      for (const selector of selectors.split(","))
+        rules.push({ sheet, selector: selector.trim(), body });
+  }
+  const tracks = rules.filter(({ body }) => /grid-template-columns/.test(body));
+  const bare = tracks.filter(({ body }) => {
+    const [, value] = /grid-template-columns:([^;]*)/.exec(body);
+    return /\dfr/.test(value.replace(/minmax\([^()]*\)/g, ""));
+  });
+  const names = (list) => list.map((r) => `${r.sheet} ${r.selector}`);
+  assert.deepEqual(names(bare), []);
+  const open = rules.filter(
+    ({ selector, body }) =>
+      /display: grid/.test(body) &&
+      !/place-items: center|justify-items: center/.test(body) &&
+      !tracks.some((rule) => rule.selector === selector),
+  );
+  assert.deepEqual(names(open), []);
+});
+
 test("the theme and animation settings are applied", async (t) => {
   const page = await boot(t, {
     state: { settings: { theme: "light", animations: false } },
@@ -378,6 +442,9 @@ test("arrows move through the palette and wrap around", async (t) => {
   page.press("#paletteInput", "ArrowUp");
   assert.deepEqual(chosen(), [options.at(-1).id]);
   assert.equal(page.press("#paletteInput", "ArrowLeft"), true);
+  const writing = { keyCode: 229 };
+  assert.equal(page.press("#paletteInput", "Enter", writing), true);
+  assert.ok(page.dialog(), "Enter that ends a word runs nothing");
   clean(page);
 });
 

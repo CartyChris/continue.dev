@@ -1657,7 +1657,9 @@ function createLocation(url, window) {
         window.setTimeout(() => window.dispatchEvent(new Event("hashchange")));
     },
   };
-  for (const name of "href origin pathname search protocol host".split(" "))
+  for (const name of "href origin pathname search protocol host hostname".split(
+    " ",
+  ))
     Object.defineProperty(location, name, {
       enumerable: true,
       get: () => parsed[name],

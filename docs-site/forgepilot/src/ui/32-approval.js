@@ -3,17 +3,25 @@
 const approvalCodes = (text, pattern) =>
   text.replace(pattern, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
 
+// Joiners and selectors that do their work inside an emoji.
+const approvalEmoji =
+  /(?<=\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?)\u200d(?=\p{Extended_Pictographic})|(?<=\p{Extended_Pictographic}\p{Emoji_Modifier}?)\ufe0f|(?<=[0-9#*])\ufe0f(?=\u20e3)/u;
 // Not printing, reordering, odd spaces, and stand-ins for "." and "/".
-const approvalOdd =
-  /[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2024-\u2026\u3002\ua4f8\uff0e\uff61\u2044\u2215\u29f8\uff0f\uff3c]|(?! )\p{Zs}/gu;
+const approvalOddCharacter =
+  /[\p{C}\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Zl}\p{Zp}\u2800\u2024-\u2026\u3002\ua4f8\uff0e\uff61\u2044\u2215\u29f8\uff0f\uff3c]|(?! )\p{Zs}/u;
+const approvalOdd = new RegExp(
+  `(?!${approvalEmoji.source})(?:${approvalOddCharacter.source})`,
+  "gu",
+);
 /** A file name, or a line with one, safe to judge by eye. */
 const approvalName = (text) => approvalCodes(String(text), approvalOdd);
 /** A line of code: tabs, joiners and other languages stay as they are. */
+const approvalHidden = new RegExp(
+  `(?!${approvalEmoji.source})(?![\\t\\n\\u200c\\u200d])[\\p{Cc}\\p{Default_Ignorable_Code_Point}\\p{Bidi_Control}\\p{Zl}\\p{Zp}\\uffa0\\u2800]`,
+  "gu",
+);
 const approvalCode = (text) =>
-  approvalCodes(
-    text.replace(/\r$/gm, ""),
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
-  );
+  approvalCodes(text.replace(/\r$/gm, ""), approvalHidden);
 
 const approvalWords = {
   edit_file: ["change a file", "edits"],
@@ -79,7 +87,8 @@ function approvalSheet({ name, args, preview, signal }) {
     });
     const deny = () => ({ deny: why.value.trim() });
     why.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" || event.isComposing) return;
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key !== "Enter") return;
       event.preventDefault();
       close(deny());
     });

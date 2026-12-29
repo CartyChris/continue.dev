@@ -128,7 +128,8 @@ function makeReply(page) {
     tool: (line) => reply.lines.set(line.id, { ...line }),
     note: (text) => reply.notes.push(text),
     finish: (result) => (reply.finished = plain(result)),
-    fail: (message, partial, buttons = []) => {
+    // The same as in 20-chat.js.
+    fail: (message, partial, { buttons = [] } = {}) => {
       reply.failed = { message, partial, buttons: [...buttons] };
     },
   });
@@ -262,6 +263,9 @@ test("a reason for Deny reaches the model and nothing changes", async () => {
   const { reply, done } = agent(page);
   await page.dialog();
   page.type(".approval input", "leave the second line alone");
+  for (const writing of [{ keyCode: 229 }, { isComposing: true }])
+    page.press(".approval input", "Enter", writing);
+  assert.ok(page.dialogNow(), "Enter that ends a word does not answer");
   await page.answer("Deny");
   await done;
   assert.match(toolText(page.requests[1]), /denied/);
@@ -459,6 +463,66 @@ test("the agent's question is shown and the answer goes back", async () => {
   await page.end();
 });
 
+test("a question cannot pass for one of the app, or get a key", async () => {
+  const question = "Sign in again\nType your key\u202e here\n<b>ForgePilot</b>";
+  const page = await start({
+    answers: [call(["ask_user", { question }]), say("Ok")],
+    seed: { "forgepilot-local-v2-key": "held-secret" },
+    rememberKey: true,
+  });
+  const { done } = agent(page);
+  let dialog = await page.dialog();
+  assert.equal(dialog.querySelector("h3").textContent, "The agent asks");
+  assert.equal(dialog.getAttribute("aria-label"), "The agent asks");
+  assert.match(
+    dialog.textContent,
+    /Sign in again\nType your key\\u\{202e\} here\n<b>ForgePilot<\/b>/,
+  );
+  assert.match(dialog.textContent, /Never type passwords or keys here\./);
+  assert.equal(page.document.activeElement, dialog.querySelector(".ask-field"));
+
+  for (const key of ["it is held-secret", `x sk-${"aB3_".repeat(4)}`]) {
+    page.type(dialog.querySelector(".ask-field"), key);
+    dialog.querySelector(".primary").click();
+    await page.until(() => !dialog.isConnected);
+    dialog = await page.dialog();
+    assert.match(
+      dialog.querySelector('[role="alert"]').textContent,
+      /not sent/,
+    );
+    assert.match(dialog.textContent, /Sign in again/);
+    assert.equal(page.requests.length, 1);
+  }
+  const field = dialog.querySelector(".ask-field");
+  assert.match(field.value, /^x sk-/, "what was typed is still there");
+  page.type(field, "No, sk-short is fine");
+  page.press(field, "Enter", { ctrlKey: true, keyCode: 229 });
+  assert.ok(dialog.open);
+  page.press(field, "Enter", { ctrlKey: true });
+  await done;
+  assert.equal(toolText(page.requests[1]), "No, sk-short is fine");
+  await page.end();
+});
+
+test("a question closed, or stopped, sends no answer", async () => {
+  const page = await start({
+    answers: [
+      call(["ask_user", { question: "Which?" }]),
+      call(["ask_user", { question: "Which now?" }]),
+    ],
+  });
+  const { reply, done } = agent(page);
+  await page.answer("Cancel");
+  await page.until(() => page.requests.length === 2);
+  assert.match(toolText(page.requests[1]), /closed the question/);
+  await page.dialog();
+  page.app.run("stopTask()");
+  await done;
+  assert.equal(page.dialogNow(), undefined);
+  assert.equal(reply.finished.stopped, true);
+  await page.end();
+});
+
 test("tool lines stay apart when the model reuses its call ids", async () => {
   const page = await start({
     answers: [
@@ -623,6 +687,36 @@ test("odd characters in a path are shown as codes", async () => {
   assert.match(direct.textContent, /a\\u\{202e\}gnp\.js of __proto__/);
   await page.answer("Allow");
   assert.equal(await answer, "allow");
+  await page.end();
+});
+
+test("a name shows every hidden character, and leaves emoji alone", async () => {
+  const page = await start();
+  const name = (text) => {
+    page.window.text = text;
+    return page.app.run("approvalName(text)");
+  };
+  const hidden = [
+    ...[0x00ad, 0x034f, 0x061c, 0x115f, 0x1160, 0x17b4, 0x180e, 0x200b],
+    ...[0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202e, 0x2060, 0x2066],
+    ...[0x2069, 0x2800, 0x3164, 0xfe0f, 0xfeff, 0xffa0, 0xe0041, 0xe0100],
+    ...[0x00a0, 0x1680, 0x2000, 0x200a, 0x202f, 0x205f, 0x3000, 0x000a],
+  ];
+  for (const code of hidden)
+    assert.equal(
+      name(`a${String.fromCodePoint(code)}b.js`),
+      `a\\u{${code.toString(16)}}b.js`,
+    );
+  const fine = [
+    ...["my file.js", "\u65e5\u672c\u8a9e.md", "\u2764\ufe0f.md"],
+    ...["\u{1f468}\u{1f3fd}\u200d\u{1f4bb}.js", "1\ufe0f\u20e3.md"],
+    "\u{1f3f3}\ufe0f\u200d\u{1f308}.css",
+  ];
+  for (const text of fine) assert.equal(name(text), text);
+  // Joiners and selectors that do not join or select anything.
+  assert.equal(name("\u{1f4bb}\u200d.js"), "\u{1f4bb}\\u{200d}.js");
+  assert.equal(name("1\ufe0f.js"), "1\\u{fe0f}.js");
+  assert.equal(name("\u2764\ufe0f\ufe0f.js"), "\u2764\ufe0f\\u{fe0f}.js");
   await page.end();
 });
 
@@ -1018,4 +1112,17 @@ test("nothing to undo or to save says so", async () => {
   assert.match(page.$("#toast").textContent, /Nothing changed since/);
   assert.equal(page.app.state.checkpoints.length, 1);
   await page.end();
+});
+
+test("code in an approval shows characters that hide something", async () => {
+  const page = await bootUi();
+  const shown = (text) => page.app.run(`approvalCode(${JSON.stringify(text)})`);
+  for (const code of [0x3164, 0x115f, 0xffa0, 0x61c, 0xad, 0x202e, 0xe0041])
+    assert.equal(
+      shown(`a${String.fromCodePoint(code)}b`),
+      `a\\u{${code.toString(16)}}b`,
+    );
+  const plain = "\tif (x) { return '\u06a9\u200c\u0647 \u2764\ufe0f'; }\n";
+  assert.equal(shown(plain), plain);
+  page.close();
 });

@@ -40,6 +40,64 @@ async function agentUiQuestion(signal, show) {
   }
 }
 
+/**
+ * The agent's own question. The words are the model's, so the title and the
+ * warning are ours, and an answer that holds a key goes nowhere.
+ */
+async function agentUiAskPerson(question, signal) {
+  const text = String(question).split(/\r?\n/).map(approvalName).join("\n");
+  const field = make("textarea", {
+    class: "ask-field",
+    rows: 3,
+    "aria-label": "Your answer",
+  });
+  field.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    event.preventDefault();
+    field.closest("dialog").querySelector(".primary").click();
+  });
+  let refused = false;
+  for (;;) {
+    const body = make(
+      "div",
+      { class: "stack" },
+      make("p", { class: "agent-question", text }),
+      make("p", {
+        class: "muted",
+        text: "Never type passwords or keys here.",
+      }),
+      refused &&
+        make("p", {
+          class: "approval-warning",
+          role: "alert",
+          text: "Your answer was not sent, because it has a key in it. Take the key out and try again.",
+        }),
+      field,
+    );
+    const answer = await agentUiQuestion(signal, () =>
+      ask({
+        title: "The agent asks",
+        body,
+        focus: field,
+        buttons: [
+          { label: "Cancel", value: null },
+          {
+            label: "Answer",
+            value: () => field.value.trim() || null,
+            kind: "primary",
+          },
+        ],
+      }),
+    );
+    refused =
+      answer !== null &&
+      ((sessionKey && answer.includes(sessionKey)) ||
+        /sk-[A-Za-z0-9_-]{16,}/.test(answer));
+    if (!refused) return answer;
+  }
+}
+
 async function agentUiAskWrites(signal) {
   const asks = state.settings.toolPolicy.write !== "auto";
   const answer = await agentUiQuestion(signal, () =>
@@ -206,10 +264,9 @@ async function agentUiRun({ content, reply, task, provider, mode }) {
       },
       runCode,
       checkFile,
+      searchRegex: wsSearchRegex,
       askUser: async (question) =>
-        (await agentUiQuestion(signal, () =>
-          askText(question, { rows: 3, label: "Answer" }),
-        )) ??
+        (await agentUiAskPerson(question, signal)) ??
         "The person closed the question without an answer. Do what seems best and say what you assumed.",
     },
     onEvent: (event) => {

@@ -81,9 +81,10 @@ async function wsAskGhost() {
   const controller = new AbortController();
   wsGhost.controller = controller;
   wsGhost.at = at;
-  let text = "";
+  const { sessionId } = state;
+  let answer = null;
   try {
-    const answer = await callModel({
+    answer = await callModel({
       messages: [
         {
           role: "system",
@@ -101,9 +102,13 @@ async function wsAskGhost() {
       maxTokens: 160,
       record: false,
     });
-    text = answer.text;
   } catch (_) {
     // A missing suggestion is not worth a message.
+  }
+  // It has to be paid, also when nobody is waiting for it any more.
+  if (answer?.cost) {
+    panelLedgerCount(answer.model, answer.cost);
+    agentUiAddCost(sessionId, answer.cost);
   }
   // Another request, a key press or a blur has taken over in the meantime.
   if (wsGhost.controller !== controller) return;
@@ -117,7 +122,7 @@ async function wsAskGhost() {
     wsArea.selectionEnd !== at
   )
     return;
-  const clean = wsPlainText(text)
+  const clean = wsPlainText(answer?.text ?? "")
     .replace(/^\s*```[^\n]*\n/, "")
     .replace(/\n?```\s*$/, "")
     .trimEnd();

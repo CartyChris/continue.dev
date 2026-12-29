@@ -48,6 +48,7 @@ body {
   margin: 0;
   font-family: var(--sans);
   color: var(--text);
+  overflow-wrap: break-word;
   background:
     radial-gradient(
       circle at 15% -5%,
@@ -215,6 +216,7 @@ h3 {
 .arena-grid,
 .settings-grid {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .nav button,
@@ -244,7 +246,7 @@ h3 {
   );
 }
 .metric-grid {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .metric {
   border: 1px solid var(--line);
@@ -264,6 +266,7 @@ h3 {
 /* ===== Workspace ===== */
 .workspace {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
 }
@@ -294,6 +297,11 @@ h3 {
   padding: 6px 10px;
   font-size: 12px;
   white-space: nowrap;
+}
+.badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .primary,
 .secondary,
@@ -357,6 +365,9 @@ body[data-theme="light"] .card {
   color: var(--muted);
   font-size: 12px;
   flex: 0 0 auto;
+}
+.card header > * {
+  min-width: 0;
 }
 .scroll {
   height: 100%;
@@ -497,6 +508,7 @@ body[data-theme="light"] .card {
 /* ===== Models / Arena ===== */
 .model-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   width: 100%;
 }
@@ -523,6 +535,7 @@ body[data-theme="light"] .cap {
 }
 .arena-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   align-content: start;
 }
@@ -548,6 +561,7 @@ body[data-theme="light"] .cap {
 /* ===== Assistant panel ===== */
 .assistant {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
   transition:
@@ -671,6 +685,7 @@ body[data-theme="light"] .cap {
 }
 .composer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
   padding: 12px;
   border-top: 1px solid var(--line);
@@ -687,7 +702,7 @@ body[data-theme="light"] .composer {
 }
 .composer-row {
   display: grid;
-  grid-template-columns: auto 1fr auto auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   gap: 8px;
   align-items: center;
 }
@@ -712,6 +727,7 @@ body[data-theme="light"] .composer {
   max-height: 280px;
   overflow: auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   padding: 6px;
 }
 .slash-menu button {
@@ -731,6 +747,7 @@ body[data-theme="light"] .composer {
 .composer-shell {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .ctx-chips {
@@ -807,6 +824,7 @@ body[data-theme="light"] .composer {
   box-shadow: var(--shadow);
   padding: 24px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 .sheet {
@@ -814,6 +832,7 @@ body[data-theme="light"] .composer {
   inset: 0;
   z-index: 70;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-items: end;
   background: rgba(0, 0, 0, 0.45);
 }
@@ -825,6 +844,7 @@ body[data-theme="light"] .composer {
   box-shadow: var(--shadow);
   padding: 10px 16px calc(16px + var(--safe-b));
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   max-height: 72dvh;
   overflow: auto;
@@ -960,7 +980,6 @@ kbd {
     padding-bottom: calc(64px + var(--safe-b) + var(--kb));
   }
   .topbar {
-    display: grid;
     padding: calc(10px + var(--safe-t)) 12px 10px;
     gap: 8px;
   }
@@ -976,7 +995,7 @@ kbd {
     display: none;
   }
   .view {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     padding: 10px;
     gap: 10px;
     overflow: auto;
@@ -998,7 +1017,7 @@ kbd {
   }
   .modebar {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 6px;
   }
   .modebar .mode {
@@ -1013,7 +1032,7 @@ kbd {
   }
   #chatView .row {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   #chatView .row .chip {
     text-align: center;
@@ -1061,7 +1080,7 @@ kbd {
     right: 8px;
     bottom: max(6px, var(--safe-b));
     z-index: 60;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 4px;
     padding: 6px;
     border: 1px solid var(--line);
@@ -1130,10 +1149,10 @@ kbd {
   .model-grid,
   .arena-grid,
   .settings-grid {
-    grid-template-columns: 1fr !important;
+    grid-template-columns: minmax(0, 1fr) !important;
   }
   .composer-row {
-    grid-template-columns: auto 1fr auto auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   }
   .composer-row select {
     max-width: 108px;
@@ -1158,10 +1177,10 @@ kbd {
 }
 @media (min-width: 900px) {
   .settings-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .arena-grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .model-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

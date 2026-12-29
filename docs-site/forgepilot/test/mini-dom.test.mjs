@@ -489,7 +489,10 @@ test("window: location, navigator, dialogs, timers and stubs", async () => {
     [location.origin, location.pathname, location.hash, location.search],
     ["https://a.test", "/dir/x.html", "#h", "?q=1"],
   );
-  assert.deepEqual([location.protocol, location.host], ["https:", "a.test"]);
+  assert.deepEqual(
+    [location.protocol, location.host, location.hostname],
+    ["https:", "a.test", "a.test"],
+  );
   await navigator.clipboard.writeText("copied");
   assert.equal(navigator.clipboard.text, "copied");
   assert.equal(navigator.vibrate(5), true);

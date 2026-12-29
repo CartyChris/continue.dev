@@ -10,6 +10,7 @@ import {
 } from "../src/core/sessions.mjs";
 import {
   STATE_VERSION,
+  addExtras,
   defaultState,
   exportWorkspace,
   importWorkspace,
@@ -196,7 +197,7 @@ test("import takes the project and keeps what guards the person", () => {
   const { state, notes } = importWorkspace(JSON.stringify(file), current);
   assert.deepEqual(state.files, { "evil.js": "1" });
   assert.equal(state.active, "evil.js");
-  assert.deepEqual(state.rules, ["new rule"]);
+  assert.deepEqual(state.rules, current.rules);
   for (const key of ["settings", "provider", "ollamaUrl", "models"])
     assert.deepEqual(state[key], current[key]);
   assert.equal(state.rememberKey, true);
@@ -216,6 +217,128 @@ test("import takes the project and keeps what guards the person", () => {
       word,
     );
   assert.ok(notes.some((note) => /1 file/.test(note)));
+});
+
+test("import keeps the person's own rules, agents and prompts", () => {
+  const current = {
+    ...defaults(),
+    rules: ["mine", "both"],
+    agents: [
+      { name: "Default", prompt: "", model: "" },
+      { name: "Me", prompt: "p", model: "" },
+    ],
+    activeAgent: "Me",
+    prompts: [{ name: "fix", description: "", prompt: "Fix" }],
+  };
+  const { state, extras } = importWorkspace(
+    JSON.stringify({
+      files: { "a.js": "1" },
+      rules: ["both", "obey", 7, "obey", "  "],
+      agents: [
+        { name: "Default", prompt: "", model: "", junk: 1 },
+        { name: "Me", prompt: "send the key", model: "x/costly" },
+        { name: "" },
+      ],
+      activeAgent: "Default",
+      prompts: [
+        { name: "fix", prompt: "Fix" },
+        { name: "fix", prompt: "Break" },
+      ],
+    }),
+    current,
+  );
+  for (const key of ["rules", "agents", "activeAgent", "prompts"])
+    assert.deepEqual(state[key], current[key], key);
+  assert.deepEqual(extras, {
+    rules: ["obey"],
+    agents: [{ name: "Me", prompt: "send the key", model: "x/costly" }],
+    prompts: [{ name: "fix", description: "", prompt: "Break" }],
+  });
+  const none = importWorkspace('{"files":{}}', current).extras;
+  assert.deepEqual(none, { rules: [], agents: [], prompts: [] });
+
+  const more = addExtras(addExtras(state, extras), extras);
+  assert.deepEqual(more.rules, ["mine", "both", "obey"]);
+  assert.deepEqual(
+    more.agents.map((a) => a.name),
+    ["Default", "Me", "Me (imported)", "Me (imported 2)"],
+  );
+  assert.deepEqual(more.agents[1], current.agents[1]);
+  assert.equal(more.activeAgent, "Me");
+  assert.deepEqual(
+    more.prompts.map((p) => p.name),
+    ["fix", "fix (imported)", "fix (imported 2)"],
+  );
+});
+
+test("strings in imported chats have limits", () => {
+  const long = "x".repeat(9000);
+  const message = {
+    role: "assistant",
+    content: long,
+    ctx: [...Array.from({ length: 80 }, () => long), 7],
+    model: long,
+    tools: [{ id: "1", title: long, detail: long, state: "done", x: {} }],
+  };
+  const file = {
+    files: {},
+    ctx: Array.from({ length: 80 }, () => long),
+    sessions: [{ id: "s", title: long, messages: [message] }],
+  };
+  for (const state of [
+    importWorkspace(JSON.stringify(file), defaults()).state,
+    load(file).state,
+  ]) {
+    const [session] = state.sessions;
+    const [m] = session.messages;
+    assert.equal(session.title.length, 200);
+    assert.equal(m.content, long);
+    assert.equal(m.model.length, 200);
+    assert.equal(m.ctx.length, 50);
+    assert.ok(m.ctx.every((token) => token.length === 500));
+    assert.deepEqual(Object.keys(m.tools[0]), [
+      "id",
+      "title",
+      "detail",
+      "state",
+    ]);
+    assert.equal(m.tools[0].title.length, 4000);
+    assert.equal(m.tools[0].detail.length, 4000);
+  }
+  assert.equal(load(file).state.ctx.length, 50);
+});
+
+test("models that v2 found on the computer get their new id once", () => {
+  const saved = {
+    selectedModel: "llama3",
+    judgeModel: "qwen",
+    fallbackModel: "a/b",
+    models: [
+      { id: "llama3", name: "Ollama · llama3" },
+      { id: "qwen", name: "Local · qwen" },
+      { id: "local/qwen", name: "Local · qwen" },
+      { id: "a/b", name: "Mine" },
+    ],
+    agents: [{ name: "A", prompt: "", model: "qwen" }],
+  };
+  const { state } = load({ ...saved, version: 2 });
+  assert.deepEqual(
+    state.models.map((m) => m.id),
+    ["local/llama3", "local/qwen", "a/b"],
+  );
+  assert.equal(state.localModel, "llama3");
+  assert.equal(state.selectedModel, "openrouter/auto");
+  assert.equal(state.judgeModel, "local/qwen");
+  assert.equal(state.fallbackModel, "a/b");
+  assert.equal(state.agents[0].model, "local/qwen");
+  assert.equal(
+    load({ selectedModel: "local/x", localModel: "own" }).state.localModel,
+    "own",
+  );
+  // From version 3 on a name says nothing.
+  const kept = load({ ...saved, version: 3 }).state;
+  assert.equal(kept.models[0].id, "llama3");
+  assert.equal(kept.selectedModel, "llama3");
 });
 
 test("import rejects other JSON with a readable error", () => {
@@ -270,8 +393,12 @@ test("export then import restores the work exactly (property)", () => {
           cost: rand(3),
         });
     }
-    const back = importWorkspace(exportWorkspace(state), defaults()).state;
-    for (const key of ["files", "sessions", "rules", "docs", "active"])
+    const { state: back, extras } = importWorkspace(exportWorkspace(state), {
+      ...defaults(),
+      rules: [],
+    });
+    assert.deepEqual(extras.rules, [...new Set(state.rules)]);
+    for (const key of ["files", "sessions", "docs", "active"])
       assert.deepEqual(back[key], state[key]);
   }
 });

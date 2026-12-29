@@ -16,6 +16,7 @@ body[data-theme="light"] :focus-visible {
 /* ----- top bar ----- */
 .topbar {
   align-items: center;
+  container: topbar / inline-size;
 }
 .topbar h2 {
   min-width: 0;
@@ -59,6 +60,74 @@ body[data-theme="light"] :focus-visible {
   content: "";
   position: absolute;
   inset: -6px 0;
+}
+
+/* One row does not always have room for everything. The provider and the mode
+   can also be changed in the chat. On phones the pills have their own row. */
+@media (min-width: 761px) {
+  @container topbar (max-width: 860px) {
+    .wide-only {
+      display: none;
+    }
+  }
+  @container topbar (max-width: 600px) {
+    #miniProvider {
+      display: none;
+    }
+  }
+  @container topbar (max-width: 480px) {
+    #miniMode {
+      display: none;
+    }
+  }
+}
+
+/* ----- status line: a problem with saving stays until it is solved ----- */
+:root {
+  --problem: 0px; /* the room it takes above a chat that covers the page */
+}
+#statusText {
+  min-width: 0;
+}
+#statusAction {
+  flex: none;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+.status.problem {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  background: rgba(251, 191, 36, 0.2);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.status.problem .dot {
+  background: var(--amber);
+  box-shadow: 0 0 18px var(--amber);
+}
+@media (max-width: 1099px) {
+  .has-problem {
+    --problem: 70px;
+  }
+  .has-problem .workspace {
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .status.problem {
+    order: -1;
+    height: var(--problem);
+    overflow: auto;
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .status.problem #statusText {
+    flex: 1;
+  }
+}
+@media (min-width: 761px) and (max-width: 1099px) {
+  .has-problem .assistant {
+    top: calc(14px + var(--problem));
+  }
 }
 
 /* ----- side menu ----- */
@@ -143,7 +212,7 @@ body[data-theme="light"] .danger:not(.primary) {
 }
 .shortcuts {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 10px 16px;
   margin: 0;
 }
@@ -152,6 +221,7 @@ body[data-theme="light"] .danger:not(.primary) {
 }
 .welcome[open] {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .welcome p {
@@ -160,6 +230,7 @@ body[data-theme="light"] .danger:not(.primary) {
 }
 .welcome-choice {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-height: 64px;
   padding: 14px;
@@ -216,6 +287,7 @@ body[data-theme="light"] .danger:not(.primary) {
 }
 .sheet-text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -283,6 +355,7 @@ body[data-theme="light"] .danger:not(.primary) {
 }
 .palette-label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 .palette-label b,
@@ -332,8 +405,15 @@ body[data-theme="light"] .danger:not(.primary) {
   .status {
     padding: 8px 14px;
   }
+  .status.problem {
+    height: calc(var(--problem) + var(--safe-t));
+    padding-top: calc(6px + var(--safe-t));
+  }
+  .has-problem .topbar {
+    padding-top: 10px;
+  }
   .mobile-dock {
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .mobile-dock button {
     font-size: 11px;

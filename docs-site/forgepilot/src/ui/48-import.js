@@ -103,10 +103,11 @@ async function wsImportItems(items, { from, skipped: before = [] }) {
   const skipped = [...before, ...plan.skipped];
   // A file and a folder with the same name cannot be in one project.
   const files = {};
+  const together = { ...state.files };
   for (const [path, text] of Object.entries(plan.files)) {
-    const problem = hasFile(state.files, path) ? "" : wsPathProblem(path);
+    const problem = hasFile(together, path) ? null : pathClash(together, path);
     if (problem) skipped.push({ path, reason: problem });
-    else files[path] = text;
+    else files[path] = together[path] = text;
   }
   const paths = Object.keys(files);
   const clashes = paths.filter((path) => hasFile(state.files, path));
@@ -152,19 +153,20 @@ async function wsImportItems(items, { from, skipped: before = [] }) {
       title: "Folder for these files",
       value: normalizePath(from) ? from : "imported",
       label: "Import",
+      check: wsFolderProblem,
     });
     if (!folder) return;
   }
   // Look at the project as it is now: it may have changed during the questions.
-  let next = state.files;
+  const next = { ...state.files };
   const added = [];
   let kept = 0;
   for (const path of paths) {
     const to = folder ? `${folder}/${path}` : path;
-    const mine = answer !== "replace" && hasFile(next, to);
-    if (mine || !normalizePath(to)) kept += 1;
+    const isThere = hasFile(next, to);
+    if (isThere ? answer !== "replace" : pathClash(next, to)) kept += 1;
     else {
-      next = withFile(next, to, files[path]);
+      next[to] = files[path];
       added.push(to);
     }
   }
@@ -183,12 +185,36 @@ async function wsImportItems(items, { from, skipped: before = [] }) {
   openFile(first);
 }
 
+/** "2 rules, 1 agent (uses x/large)": what else a workspace file holds. */
+const wsExtrasText = ({ rules, agents, prompts }) => {
+  const models = [...new Set(agents.map(({ model }) => model))]
+    .filter(Boolean)
+    .map((id) => id.slice(0, 80));
+  return [
+    rules.length && plural(rules.length, "rule"),
+    agents.length &&
+      plural(agents.length, "agent") +
+        (models.length ? ` (uses ${models.join(", ")})` : ""),
+    prompts.length && plural(prompts.length, "prompt"),
+  ]
+    .filter(Boolean)
+    .join(", ");
+};
+/** The import, without the rules that the person has switched off. */
+function wsReadWorkspace(raw) {
+  const { extras, ...found } = importWorkspace(raw, state);
+  const off = panelRulesOff();
+  const rules = extras.rules.filter((rule) => !off.includes(rule));
+  return { ...found, extras: { ...extras, rules } };
+}
 async function wsImportWorkspace(raw) {
   if (running.task) {
     toast(`${running.task.label} is still running. Stop it first.`);
     return;
   }
-  const { state: next, notes } = importWorkspace(raw, state);
+  const { state: next, notes, extras } = wsReadWorkspace(raw);
+  const more = wsExtrasText(extras);
+  const addThem = make("input", { type: "checkbox" });
   const chats = state.sessions.length;
   const replacesChats = next.sessions !== state.sessions && chats > 0;
   const yes = await ask({
@@ -205,6 +231,17 @@ async function wsImportWorkspace(raw) {
           "ul",
           { class: "ws-list", id: "wsImportNotes" },
           ...notes.map((note) => make("li", { text: note })),
+        ),
+      more &&
+        make("p", {
+          text: `The file also holds ${more}. They tell the model what to do. Yours stay as they are.`,
+        }),
+      more &&
+        make(
+          "label",
+          { class: "panel-check ws-check" },
+          addThem,
+          make("span", { text: "Add these too" }),
         ),
     ),
     buttons: [
@@ -224,15 +261,40 @@ async function wsImportWorkspace(raw) {
     setFiles(wanted.files, { active: wanted.active });
     render();
   };
-  take(importWorkspace(raw, state).state);
+  const found = wsReadWorkspace(raw);
+  const after = addThem.checked
+    ? addExtras(found.state, found.extras)
+    : found.state;
+  take(after);
   switchView("workspace");
   toast("Workspace imported.", {
     action: "Undo",
     run: () => {
       if (running.task) toast("Stop the running task first.");
-      else take({ ...before, checkpoints: state.checkpoints });
+      else take(wsBeforeImport(before, after));
     },
   });
+}
+
+/** The state now, with only what the import changed as it was before. */
+function wsBeforeImport(before, after) {
+  const mine = (key) =>
+    state[key].filter(
+      (item) => before[key].includes(item) || !after[key].includes(item),
+    );
+  const { files, active, pinned, openTabs, pendingDiff, undoStack } = before;
+  const { ctx, sessions, sessionId, docs, research } = before;
+  const agents = mine("agents");
+  const isThere = agents.some(({ name }) => name === state.activeAgent);
+  return {
+    ...state,
+    ...{ files, active, pinned, openTabs, pendingDiff, undoStack },
+    ...{ ctx, sessions, sessionId, docs, research },
+    rules: mine("rules"),
+    prompts: mine("prompts"),
+    agents,
+    activeAgent: isThere ? state.activeAgent : before.activeAgent,
+  };
 }
 
 /* ---------- a public GitHub repository ---------- */
@@ -321,11 +383,13 @@ async function wsImportRepo() {
   );
 }
 
-function openImport() {
+/** Ask what to import, or start with `files` (an array of File). */
+function openImport(files) {
+  if (files?.length) return wsImportFiles(wsNamed(files));
   const folders = "webkitdirectory" in document.createElement("input");
   const pick = (options) => () =>
     wsPickFiles(options, (files) => wsImportFiles(wsNamed(files)));
-  openSheet(
+  return openSheet(
     [
       { label: "Files", icon: "file", run: pick({}) },
       folders && {

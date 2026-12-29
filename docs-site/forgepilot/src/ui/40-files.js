@@ -58,21 +58,19 @@ function wsRevert(before, after, changed) {
 
 /* ---------- names ---------- */
 /** Why a path cannot be used for a new file, or "" when it can. */
-function wsPathProblem(text, { except } = {}) {
-  const path = normalizePath(text);
-  if (!path)
-    return "That name cannot be used. Try one like src/app.js, without .. or special characters.";
-  for (const other of Object.keys(state.files)) {
-    if (other === except) continue;
-    if (other === path) return `${path} already exists.`;
-    if (other.startsWith(`${path}/`)) return `${path} is a folder.`;
-    if (path.startsWith(`${other}/`))
-      return `${other} is a file, so it cannot hold other files.`;
-  }
-  return "";
+const wsPathProblem = (path, except) =>
+  pathClash(except ? withoutFile(state.files, except) : state.files, path) ??
+  "";
+/** The same for a folder, which may be there already. */
+function wsFolderProblem(path) {
+  const start = `${normalizePath(path)}/`.toLowerCase();
+  const others = Object.entries(state.files).filter(
+    ([other]) => !other.toLowerCase().startsWith(start),
+  );
+  return pathClash(Object.fromEntries(others), path) ?? "";
 }
 /** Ask for a path until it is a good one; resolves to it, or to null. */
-async function wsAskPath({ title, value = "", label, except }) {
+async function wsAskPath({ title, value = "", label, check = wsPathProblem }) {
   let typed = value;
   let problem = "";
   for (;;) {
@@ -94,7 +92,8 @@ async function wsAskPath({ title, value = "", label, except }) {
     });
     note.classList.toggle("danger", Boolean(problem));
     field.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" || event.isComposing) return;
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key !== "Enter") return;
       event.preventDefault();
       field.closest("dialog").querySelector(".primary").click();
     });
@@ -109,7 +108,7 @@ async function wsAskPath({ title, value = "", label, except }) {
     });
     if (answer === null) return null;
     typed = answer;
-    problem = wsPathProblem(typed, { except });
+    problem = check(typed);
     if (!problem) return normalizePath(typed);
   }
 }
@@ -171,10 +170,10 @@ async function wsRename(from) {
     title: `Rename ${from}`,
     value: from,
     label: "Rename",
-    except: from,
+    check: (path) => wsPathProblem(path, from),
   });
   if (!to || to === from) return;
-  if (!hasFile(state.files, from) || hasFile(state.files, to)) {
+  if (!hasFile(state.files, from) || wsPathProblem(to, from)) {
     toast("The files changed in the meantime. Nothing was renamed.");
     return;
   }
@@ -187,15 +186,18 @@ async function wsRename(from) {
     pinned: moved(state.pinned),
     openTabs: moved(state.openTabs),
   };
+  const isShown = wsPreview.entry === from && wsPreviewKind(to);
+  if (isShown) wsPreview.entry = to;
   setFiles(next, { active: wasActive ? to : state.active });
+  if (isShown) wsLoadPreview();
   toast(`Renamed to ${to}.`);
 }
 function wsDuplicate(path) {
   const [, stem, end] = /^(.*?[^/])((?:\.[^./]+)?)$/.exec(path);
   let copy = `${stem}-copy${end}`;
-  for (let n = 2; hasFile(state.files, copy); n += 1)
+  for (let n = 2; normalizePath(copy) && wsPathProblem(copy); n += 1)
     copy = `${stem}-copy-${n}${end}`;
-  if (wsPathProblem(copy)) {
+  if (!normalizePath(copy)) {
     toast("That name is too long to copy. Rename the file first.");
     return;
   }

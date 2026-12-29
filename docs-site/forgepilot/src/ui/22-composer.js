@@ -68,8 +68,8 @@ function chatDiff() {
     )
     .join("\n");
 }
-/** The text for the model behind a list of mentions. */
-function chatContext(ctx, selection = currentSelection()?.text) {
+/** The text for the model behind a list of mentions, in `share` of its room. */
+function chatContext(ctx, selection = currentSelection()?.text, share = 0.6) {
   const { items, unknown } = parseMentions(
     ctx.map(chatToken).join(" "),
     chatFound(),
@@ -82,9 +82,23 @@ function chatContext(ctx, selection = currentSelection()?.text) {
     selection,
     problems: wants("problems") ? currentProblems() : "",
     diff: wants("diff") ? chatDiff() : "",
-    maxTokens: Math.floor(contextBudget(chatProvider()) * 0.6),
+    maxTokens: Math.floor(contextBudget(chatProvider()) * share),
   });
   return { text: built.text, missing: [...built.skipped, ...unknown] };
+}
+/** What the 6 messages before a new one had attached, as it is now. */
+function chatEarlier(messages, ctx) {
+  const sent = messages.filter(({ role }) => role === "user").slice(-6);
+  sent.reverse();
+  const tokens = new Set(sent.flatMap((message) => message.ctx || []));
+  for (const token of ctx) tokens.delete(token);
+  const selected = sent.find(({ ctx: had }) => had?.includes("@selection"));
+  const { text } = chatContext(
+    [...tokens],
+    chatSelections.get(selected) ?? "",
+    0.25,
+  );
+  return text && `Earlier attached, as it is now:\n\n${text}`;
 }
 
 /* ---------- sending ---------- */
@@ -108,7 +122,7 @@ function chatOverBudget() {
 function chatStart(
   text,
   {
-    mode: wanted = state.mode,
+    mode: given,
     items,
     images,
     regenerate = false,
@@ -117,10 +131,11 @@ function chatStart(
     replaces,
   } = {},
 ) {
-  const mode = Object.hasOwn(chatModes, wanted) ? wanted : "chat";
   const again = regenerate
     ? currentSession(state)?.messages.findLast(({ role }) => role === "user")
     : null;
+  const wanted = given ?? again?.mode ?? state.mode;
+  const mode = Object.hasOwn(chatModes, wanted) ? wanted : "chat";
   if (regenerate && !again) return null;
   const chips = [...extra, ...(items || state.ctx)].map(chatToken);
   const pictures = (images || chatImages).slice(0, 6);
@@ -171,6 +186,7 @@ async function chatRun(task, options) {
       message = {
         role: "user",
         content: text.trim() ? text : "Please look at what I attached.",
+        mode, // for Try again and Edit
       };
       if (mentions.ctx.length) message.ctx = mentions.ctx;
       if (pictures.length) message.images = pictures;
@@ -187,9 +203,14 @@ async function chatRun(task, options) {
       message.ctx || [],
       chatSelections.get(message) ?? "",
     );
+    // An edit sends one file whole, and needs the room for that.
+    const sent = currentSession(state).messages;
+    const earlier =
+      mode !== "edit" &&
+      chatEarlier(sent.slice(0, sent.indexOf(message)), message.ctx || []);
     const content = composeUserContent(
       message.content,
-      context.text,
+      [earlier, context.text].filter(Boolean).join("\n\n"),
       message.images,
     );
     const reply = startReply({
@@ -419,7 +440,7 @@ function chatSend(box, text, options) {
   chatEditing = null;
   chatSetText("", box);
   if (editing) chatPutBack(editing);
-  render("chat");
+  render("chat", "side");
   return true;
 }
 /** Send what is in a box, or run it when it starts with a command. */
@@ -457,20 +478,27 @@ on("#stopBtn", "click", stopTask);
 
 /* ---------- changing an earlier message ---------- */
 let chatEditing = null; // { message, sessionId } and what was in the box
-function chatPutBack({ text, ctx, images }) {
-  state = { ...state, ctx };
+function chatPutBack({ text, ctx, images, mode, editMode }) {
+  // A mode that was picked during the edit stays.
+  const kept = editMode && state.mode !== editMode ? state.mode : mode;
+  state = { ...state, ctx, mode: kept };
   chatImages = images;
   save();
   chatSetText(text);
 }
 function chatEdit(message) {
   if (chatEditing) chatCancelEdit();
+  const mode = Object.hasOwn(chatModes, message.mode ?? "")
+    ? message.mode
+    : state.mode;
   chatEditing = {
     message,
     sessionId: state.sessionId,
     text: chatBox.value,
     ctx: state.ctx,
     images: chatImages,
+    mode: state.mode,
+    editMode: mode,
   };
   // Mentions in the text are found again when it is sent.
   const typed = new Set(chatMentions(message.content, []).ctx);
@@ -478,15 +506,16 @@ function chatEdit(message) {
     text: message.content,
     ctx: (message.ctx || []).filter((token) => !typed.has(token)),
     images: message.images || [],
+    mode,
   });
   chatBox.focus();
-  render("chat");
+  render("chat", "side");
 }
 function chatCancelEdit() {
   const before = chatEditing;
   chatEditing = null;
   chatPutBack(before);
-  render("chat");
+  render("chat", "side");
 }
 on("#cancelEdit", "click", chatCancelEdit);
 
@@ -841,6 +870,12 @@ async function chatAddImages(files) {
     }
   }
 }
+/** Pictures go with the message, everything else into the project. */
+function chatTakeFiles(files) {
+  chatAddImages(files.filter(chatIsImage));
+  const others = files.filter((file) => !chatIsImage(file));
+  if (others.length) openImport(others);
+}
 on("#imageInput", "change", (event) => {
   const files = [...event.target.files];
   event.target.value = "";
@@ -848,11 +883,14 @@ on("#imageInput", "change", (event) => {
 });
 on(chatBox, "paste", (event) => {
   const data = event.clipboardData;
-  const files = [...(data?.files || [])].filter(chatIsImage);
-  // Copied table cells come as a picture and as text; the text is wanted.
-  if (!files.length || data.getData("text/plain")) return;
+  const files = [...(data?.files || [])];
+  if (!files.length) return;
+  // Copied table cells come as a picture and as text; the text is wanted,
+  // unless it is only the name of the file.
+  const text = data.getData("text/plain").trim();
+  if (text && !files.some(({ name }) => name === text)) return;
   event.preventDefault();
-  chatAddImages(files);
+  chatTakeFiles(files);
 });
 on("#composer", "dragover", (event) => {
   if (!event.dataTransfer?.types?.includes("Files")) return;
@@ -865,12 +903,7 @@ on("#composer", "drop", (event) => {
   const files = [...(event.dataTransfer?.files || [])];
   if (!files.length) return;
   event.preventDefault();
-  chatAddImages(files.filter(chatIsImage));
-  if (!files.every(chatIsImage))
-    toast("Import these files into the project, then attach them with @.", {
-      action: "Import",
-      run: () => openImport(),
-    });
+  chatTakeFiles(files);
 });
 
 /* ---------- speaking ---------- */
@@ -952,6 +985,7 @@ function chatDrawMeter() {
   for (const message of messages) used += chatMessageSize(message);
   used += estimateTokens(text) + chatImages.length * 1000;
   if (ctx.length) used += estimateTokens(chatContext(ctx).text);
+  if (state.mode !== "edit") used += estimateTokens(chatEarlier(messages, ctx));
   const size = contextBudget(chatProvider());
   const share = Math.min(1, used / size);
   $("#chatMeterText").textContent =
@@ -1024,6 +1058,11 @@ function chatDrawComposer() {
 }
 on("#chatMode", "change", (event) => chatSetMode(event.target.value));
 on("#chatProvider", "change", () => render("chat"));
+/** For Models: the main model that was just picked is what the chat uses. */
+function chatFollowMainModel() {
+  $("#chatProvider").value = "auto";
+  render("chat");
+}
 when("boot", () => {
   for (const box of [chatBox, $("#mainPrompt")])
     chatSetText(localGet(chatDrafts[box.id]) || "", box);

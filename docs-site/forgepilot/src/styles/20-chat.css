@@ -103,6 +103,7 @@
 }
 .chat-session-open {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   flex: 1;
   min-width: 0;
@@ -169,6 +170,7 @@
 .messages-wrap {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
 }
 .messages-wrap .messages {
@@ -393,6 +395,7 @@ body[data-theme="light"] .md a {
 }
 .chat-steps {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 .chat-steps:not(:empty) {
@@ -625,6 +628,7 @@ body[data-theme="light"] .chat-warning {
 }
 .slash-menu button small {
   flex: 0 1 auto;
+  min-width: 0;
   text-align: right;
 }
 
@@ -696,7 +700,7 @@ body[data-theme="light"] .chat-warning {
     background: var(--panel-solid);
   }
   .assistant.tall {
-    top: calc(8px + var(--safe-t));
+    top: calc(8px + var(--safe-t) + var(--problem));
     bottom: var(--kb);
     z-index: 65;
     height: auto;
@@ -707,7 +711,10 @@ body[data-theme="light"] .chat-warning {
   /* The dock is gone while the keyboard is open. */
   .kb-open .assistant {
     bottom: var(--kb);
-    height: min(60dvh, calc(100dvh - var(--kb) - var(--safe-t) - 8px));
+    height: min(
+      60dvh,
+      calc(100dvh - var(--kb) - var(--safe-t) - var(--problem) - 8px)
+    );
   }
   .kb-open .assistant.tall {
     height: auto;

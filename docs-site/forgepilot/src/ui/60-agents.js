@@ -38,18 +38,11 @@ function panelAgentForm(agent) {
   $("#agentForm").scrollIntoView({ block: "nearest" });
   $("#agentName").focus();
 }
-/** Make an agent the active one, and its own model the one in use. */
+/** Make an agent the active one. Its own model goes along: see providerOf(). */
 function panelAgentUse(name) {
   const agent = state.agents.find((a) => a.name === name);
   if (!agent) return;
   state = { ...state, activeAgent: name };
-  if (agent.model.startsWith("local/"))
-    state = {
-      ...state,
-      provider: "ollama",
-      localModel: agent.model.slice(6),
-    };
-  else if (agent.model) state = { ...state, provider: "openrouter" };
   save();
   render();
   buzz();
@@ -279,14 +272,7 @@ renderers.agents = () => {
 
 /* ---------- Continue's config file ---------- */
 function exportConfigFile() {
-  const config = exportConfig({
-    ...state,
-    models: state.models.map((m) => (panelIsLocal(m) ? panelLocalModel(m) : m)),
-    selectedModel: panelMainId(),
-  });
-  // "local/" is only our own mark; Ollama does not know it.
-  for (const model of config.models)
-    model.model = model.model.replace(/^local\//, "");
+  const config = exportConfig({ ...state, selectedModel: panelMainId() });
   return panelSaveFile("config.yaml", toYaml(config), "application/yaml");
 }
 const openConfigImport = () => $("#importConfigFile").click();
@@ -300,6 +286,9 @@ function panelConfigPlan(config) {
     const provider = m.provider.toLowerCase();
     const isLocal = ["ollama", "lmstudio", "llama.cpp"].includes(provider);
     if (m.model === "AUTODETECT") continue;
+    // "local/" and these names are how the app marks models on the computer.
+    if (!isLocal && m.model.startsWith("local/")) continue;
+    const isPosing = /^\s*(?:ollama|local)\b/i.test(m.name);
     if (!isLocal && provider !== "openrouter") {
       others.add(m.provider);
       continue;
@@ -312,7 +301,7 @@ function panelConfigPlan(config) {
         ? panelLocalEntry(m.model, "Local", "From a config file.", context)
         : {
             id,
-            name: m.name,
+            name: isPosing ? m.model : m.name,
             description: "From a config file.",
             ...(context ? { context_length: context } : {}),
           }),

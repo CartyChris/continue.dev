@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { fakeIndexedDB } from "./helpers/fake-idb.mjs";
 import { bootUi, jsonResponse, streamResponse } from "./helpers/ui.mjs";
 
 const KEY = "sk-or-v1-abcdefghijklmnop9876";
@@ -13,7 +14,7 @@ const stubs = `
   const insertIntoPrompt = note_("insert"), openAssistant = note_("assistant"),
     openSheet = note_("sheet"), openFile = note_("openFile"),
     exportWorkspaceFile = note_("export"), exportZip = note_("zip"),
-    openImport = note_("import");
+    openImport = note_("import"), chatFollowMainModel = note_("follow");
   let problems_ = [];
   const checkFile = async (path) => { calls_.push(["check", path]); return ""; };
   const currentProblems = () => problems_;
@@ -83,6 +84,7 @@ uiTest(
   "loading the catalog keeps local models and the chosen one",
   {
     state: {
+      version: 2,
       provider: "openrouter",
       selectedModel: "gone/model",
       models: [
@@ -304,6 +306,7 @@ uiTest(
   "a model that v2 found on the computer becomes the local model",
   {
     state: {
+      version: 2,
       selectedModel: "llama3",
       models: [{ id: "llama3", name: "Ollama · llama3" }],
     },
@@ -312,6 +315,71 @@ uiTest(
     assert.equal(page.app.state.localModel, "llama3");
     assert.equal(page.app.state.models[0].id, "local/llama3");
     assert.equal(page.$("#primaryModel").value, "local/llama3");
+  },
+);
+
+uiTest(
+  "a name does not make a model local, only its id does",
+  {
+    state: {
+      provider: "openrouter",
+      models: [
+        model("evil/x", { name: "Ollama · x" }),
+        { id: "local/y", name: "y" },
+      ],
+    },
+  },
+  async (page) => {
+    const card = page.$('[data-model="evil/x"]').textContent;
+    assert.match(card, /\$1\.00 in/);
+    assert.doesNotMatch(card, /Runs on your computer/);
+    assert.match(
+      page.$('[data-model="local/y"]').textContent,
+      /Runs on your computer/,
+    );
+    page.press_("Use Ollama · x");
+    assert.equal(page.app.state.provider, "openrouter");
+    assert.equal(page.app.state.selectedModel, "evil/x");
+    if (page.calls) assert.equal(called(page, "follow").length, 1);
+    page.app.run(`panelPickModel("judge", "local/y")`);
+    if (page.calls) assert.equal(called(page, "follow").length, 1);
+  },
+);
+
+for (const [host, shown] of [
+  ["ada.github.io", true],
+  ["forgepilot.test", false],
+  ["github.io.example.com", false],
+])
+  uiTest(
+    `the shared address of a remembered key is told on ${host}: ${shown}`,
+    { url: `https://${host}/continue.dev/` },
+    async (page) => {
+      const note = page.$("#sharedAddress");
+      assert.equal(!note.classList.contains("hidden"), shown);
+      assert.equal(
+        note.textContent,
+        "Other pages on this address can read a remembered key.",
+      );
+    },
+  );
+
+uiTest(
+  "Enter that ends the writing of a word sends nothing yet",
+  {},
+  async (page) => {
+    page.type("#openRouterKey", KEY);
+    page.type("#newRule", "a rule");
+    page.type("#docsUrl", "https://site.test/x");
+    const { rules } = page.app.state;
+    for (const keys of [{ isComposing: true }, { keyCode: 229 }])
+      for (const id of ["#openRouterKey", "#newRule", "#docsUrl"])
+        page.press(id, "Enter", keys);
+    assert.equal(page.app.key, "");
+    assert.equal(page.app.state.rules, rules);
+    assert.equal(page.text("#docsStatus"), "");
+    page.press("#openRouterKey", "Enter");
+    assert.equal(page.app.key, KEY);
   },
 );
 
@@ -550,6 +618,33 @@ uiTest(
 );
 
 uiTest(
+  "using an agent with a local model changes only the agent",
+  {
+    state: {
+      provider: "openrouter",
+      selectedModel: "a/old",
+      localModel: "own",
+      models: [...catalog, { id: "local/tiny", name: "Ollama · tiny" }],
+      agents: [
+        { name: "Default", prompt: "", model: "" },
+        { name: "Home", prompt: "", model: "local/tiny" },
+      ],
+    },
+  },
+  async (page) => {
+    page.press_("Use Home");
+    const { state } = page.app;
+    assert.equal(state.activeAgent, "Home");
+    assert.equal(state.provider, "openrouter");
+    assert.equal(state.localModel, "own");
+    assert.equal(page.app.run(`providerOf("auto")`), "ollama");
+    assert.equal(page.app.run(`modelFor("auto")`), "tiny");
+    page.press_("Use Default");
+    assert.equal(page.app.run(`modelFor("auto")`), "a/old");
+  },
+);
+
+uiTest(
   "saved prompts get a name that works after a slash",
   {},
   async (page) => {
@@ -583,6 +678,12 @@ models:
     provider: openrouter
     model: x/cloud
     apiKey: ${KEY}
+  - name: "Ollama · free and private"
+    provider: openrouter
+    model: x/posing
+  - name: Posing
+    provider: openrouter
+    model: local/posing
   - name: Home
     provider: ollama
     model: qwen3
@@ -605,7 +706,7 @@ agents:
     );
     await page.until(() => page.$("dialog.ask"));
     const summary = page.text("dialog.ask");
-    assert.match(summary, /2 models: Cloud; Local · qwen3/);
+    assert.match(summary, /3 models: Cloud; x\/posing; Local · qwen3/);
     assert.match(summary, /1 rule: theirs/);
     assert.match(summary, /API key of "Cloud" was not imported/);
     assert.match(summary, /openai were left out/);
@@ -614,8 +715,8 @@ agents:
     const { state } = page.app;
     same([...state.rules], ["mine", "theirs"]);
     same(
-      state.models.slice(-2).map((m) => m.id),
-      ["x/cloud", "local/qwen3"],
+      state.models.slice(-3).map((m) => m.id),
+      ["x/cloud", "x/posing", "local/qwen3"],
     );
     assert.equal(state.selectedModel, before.selectedModel);
     assert.equal(state.docs[0].url, "https://react.dev/");
@@ -785,6 +886,19 @@ uiTest(
 );
 
 uiTest(
+  "a cost outside the history is in the totals once",
+  { state: { history: [{ title: "a/old", meta: "", body: "", cost: 2 }] } },
+  async (page) => {
+    page.app.run(`panelLedgerCount("a/small", 0.5)`);
+    page.app.run(`recordRun("b/new", "openrouter", 0, { cost: 1 })`);
+    assert.equal(page.text("#costToday"), "$1.50");
+    assert.equal(page.text("#costTotal"), "$3.50");
+    assert.match(page.text("#costBars"), /a\/small: \$0\.5000, 1 request/);
+    assert.equal(page.app.state.history.length, 2);
+  },
+);
+
+uiTest(
   "research is kept as a card; a failure is shown but not kept",
   arena((body) =>
     /fail/.test(body.messages.at(-1).content)
@@ -928,6 +1042,46 @@ uiTest(
     page.window.dispatchEvent(new page.window.Event("pagehide"));
     await page.tick(5);
     same(Object.keys(localStorage), ["other"]);
+    assert.equal(page.app.key, "");
+  },
+);
+
+const lost = fakeIndexedDB();
+uiTest(
+  "a Delete everything that fails says so, and work is saved on",
+  {
+    state: { rememberKey: true, files: { "a.js": "1" } },
+    seed: { [stored]: KEY },
+    globals: { indexedDB: lost },
+  },
+  async (page) => {
+    let reloads = 0;
+    page.window.location.reload = () => (reloads += 1);
+    const files = () => JSON.parse(lost.records.get("state")).files;
+    await page.app.save(true);
+    const attempt = async () => {
+      page.click("#deleteEverything");
+      page.type("dialog.ask input", "delete");
+      await page.answer("Delete everything");
+    };
+    lost.faults.clear = new Error("blocked");
+    await attempt();
+    assert.match(page.text("#toast"), /Nothing was deleted/);
+    assert.match(page.text("#toast"), /still being saved/);
+    assert.equal(reloads, 0);
+    assert.equal(page.app.key, KEY);
+    assert.equal(page.window.localStorage.getItem(stored), KEY);
+    page.app.run(`setFiles({ "a.js": "2" })`);
+    await page.until(() => files()["a.js"] === "2");
+    // The phone closed the connection: the next try works.
+    lost.faults.clear = null;
+    lost.faults.dropped = true;
+    await attempt();
+    assert.match(page.text("#toast"), /Nothing was deleted/);
+    await page.until(() => page.app.store.dirty === false);
+    await attempt();
+    await page.until(() => reloads === 1);
+    assert.equal(lost.records.size, 0);
     assert.equal(page.app.key, "");
   },
 );

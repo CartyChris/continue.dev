@@ -86,8 +86,6 @@ function wsEditorChanged() {
   if (text === wsEditor.text) return;
   wsEditor.text = text;
   wsDropGhost();
-  wsSetProblems("check", path, []);
-  $("#wsCheckResult").textContent = "";
   setFiles(withFile(state.files, path, text));
   wsAskGhostSoon();
 }
@@ -511,7 +509,7 @@ on("#wsFindText", "input", () => {
   }
 });
 on("#wsFind", "keydown", (event) => {
-  if (event.isComposing) return;
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "Escape") wsFindOpen(false);
   else if (event.key !== "Enter" || event.target.tagName !== "INPUT") return;
   else if (event.target.id === "wsFindReplace") wsFindReplaceOne();
@@ -537,7 +535,7 @@ wsArea.addEventListener("scroll", () => {
   wsPlaceGhost();
 });
 wsArea.addEventListener("keydown", (event) => {
-  if (event.isComposing) return;
+  if (event.isComposing || event.keyCode === 229) return;
   const command = event.metaKey || event.ctrlKey;
   const { key } = event;
   const free = wsEditor.tabFree;
@@ -672,9 +670,10 @@ on("#wsMore", "click", () => wsMoreMenu());
 on("#wsFileMore", "click", () => wsFileMenu(wsEditor.path));
 on("#wsPosition", "click", () => wsAskLine());
 on("#wsCheck", "click", async () => {
-  const { path } = wsEditor;
-  const text = await checkFile(path);
-  if (wsEditor.path === path) $("#wsCheckResult").textContent = text;
+  const { path, text } = wsEditor;
+  const found = await checkFile(path);
+  if (wsEditor.path === path && wsEditor.text === text)
+    $("#wsCheckResult").textContent = found;
 });
 when("view", (name) => {
   if (name !== "workspace") return;

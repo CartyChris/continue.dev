@@ -6,7 +6,7 @@ import { parseYaml, toYaml } from "../src/core/yaml.mjs";
 const state = {
   provider: "ollama",
   selectedModel: "openrouter/auto",
-  autocompleteModel: "qwen:7b",
+  autocompleteModel: "local/qwen:7b",
   models: [
     { id: "other/one", name: "Other", context_length: 1000 },
     {
@@ -15,11 +15,15 @@ const state = {
       context_length: 200000,
       apiKey: "sk-SECRET",
     },
-    { id: "qwen:7b", name: "Ollama · qwen:7b" },
+    { id: "local/qwen:7b", name: "Ollama · qwen:7b" },
+    { id: "cloud/fake", name: "Local · fake" },
     { id: "local/ollama", name: "Local model (Ollama)" },
   ],
   rules: ["Be brief", 7],
-  docs: [{ url: "https://x.dev/docs", content: "long", when: "now" }],
+  docs: [
+    { url: "https://x.dev/docs", content: "long", when: "now" },
+    { url: "https://y.dev/", title: "Y docs", content: "", when: "" },
+  ],
   prompts: [{ name: "fix", description: "Fix it", prompt: "Fix:\nthis" }],
   settings: { temperature: 0.4, topP: 0.9, topK: 40, maxTokens: 2048 },
   apiKey: "sk-SECRET",
@@ -52,12 +56,15 @@ test("exports a Continue config without any key", () => {
   });
   const by = Object.fromEntries(cfg.models.map((m) => [m.name, m]));
   assert.equal(by["Ollama · qwen:7b"].provider, "ollama");
+  assert.equal(by["Ollama · qwen:7b"].model, "qwen:7b");
   assert.deepEqual(by["Ollama · qwen:7b"].roles, ["autocomplete"]);
+  assert.equal(by["Local · fake"].provider, "openrouter");
   assert.equal(by["Local model (Ollama)"].provider, "ollama");
   assert.equal(by["Local model (Ollama)"].model, "AUTODETECT");
   assert.deepEqual(cfg.rules, ["Be brief"]);
   assert.deepEqual(cfg.docs, [
     { name: "x.dev", startUrl: "https://x.dev/docs" },
+    { name: "Y docs", startUrl: "https://y.dev/" },
   ]);
   assert.deepEqual(cfg.prompts, state.prompts);
   assert.doesNotMatch(toYaml(cfg), /SECRET|apiKey/);

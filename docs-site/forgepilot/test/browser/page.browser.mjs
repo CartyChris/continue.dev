@@ -1,103 +1,39 @@
 // Runs in GitHub Actions (.github/workflows/forgepilot.yml), not with the unit
-// tests. FORGEPILOT_BROWSER picks the browser, PLAYWRIGHT_DIR is the folder
-// where Playwright was installed.
+// tests. This file starts them all; see kit.mjs for the environment it needs.
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import {
   PREVIEW_SANDBOX,
   RUNNER_SANDBOX,
-  buildPreview,
   buildRunner,
   planRun,
-  readSandboxMessage,
 } from "../../src/core/sandbox.mjs";
-import { startServer } from "./serve.mjs";
+import {
+  KEY,
+  NAME,
+  SIZES,
+  TOKEN,
+  browser,
+  goTo,
+  json,
+  openHost,
+  post,
+  preview,
+  server,
+  shot,
+  waitForMessage,
+} from "./kit.mjs";
+import "./sandbox.browser.mjs";
+import "./app.browser.mjs";
+import "./look.browser.mjs";
 
-const NAME = process.env.FORGEPILOT_BROWSER || "chromium";
-const SHOTS = join(process.env.RUNNER_TEMP || tmpdir(), "shots");
-const TOKEN = "test-token";
-const KEY = "sk-or-secret";
 const SECRETS = [KEY, "stored-secret", "window-secret", "cookie-secret"];
 const OUTER_POLICY = "frame-src 'none'; object-src 'none'; base-uri 'none'";
-
-let browser;
-let server;
-
-before(async () => {
-  const require = createRequire(join(process.env.PLAYWRIGHT_DIR, "index.js"));
-  mkdirSync(SHOTS, { recursive: true });
-  server = await startServer();
-  browser = await require("playwright")[NAME].launch();
-});
-after(async () => {
-  await browser?.close();
-  await server?.close();
-});
-
-const json = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
 const leaks = () =>
   server.requests
     .map((entry) => entry.url)
     .filter((url) => url.startsWith("/leak"));
 
-/** Open a page full of secrets that holds `srcdoc` in a sandboxed frame. */
-async function openHost(t, { srcdoc, sandbox, policy = "" }) {
-  server.requests.length = 0;
-  server.pages.set(
-    "/host.html",
-    `<!doctype html><meta charset="utf-8">
-    ${policy && `<meta http-equiv="Content-Security-Policy" content="${policy}">`}
-    <input id="openRouterKey" value="${KEY}">
-    <script>
-      window.secret = "window-secret";
-      localStorage.setItem("key", "stored-secret");
-      document.cookie = "key=cookie-secret";
-      window.ticks = 0;
-      setInterval(() => (window.ticks += 1), 50);
-      window.messages = [];
-      const frame = document.createElement("iframe");
-      frame.setAttribute("sandbox", ${json(sandbox)});
-      const read = ${readSandboxMessage};
-      addEventListener("message", (event) => {
-        const message = read(event, frame.contentWindow, ${json(TOKEN)});
-        if (message) window.messages.push(message);
-      });
-      frame.srcdoc = ${json(srcdoc)};
-      document.body.append(frame);
-    </script>`,
-  );
-  const context = await browser.newContext();
-  t.after(() => context.close());
-  const page = await context.newPage();
-  await page.goto(`${server.url}/host.html`);
-  return page;
-}
-
-/** The first message of a type whose text starts with `start`. */
-async function waitForMessage(page, type, start = "") {
-  const found = await page.waitForFunction(
-    ([type, start]) =>
-      window.messages.find(
-        (item) => item.type === type && (item.text ?? "").startsWith(start),
-      ),
-    [type, start],
-    { timeout: 20000 },
-  );
-  return found.jsonValue();
-}
-
-const preview = (script) =>
-  buildPreview(
-    { "index.html": `<body><script>${script}</script></body>` },
-    "index.html",
-    { token: TOKEN },
-  ).html;
-const post = `const post = (text) => parent.postMessage(
-  { forgepilot: ${json(TOKEN)}, type: "console", level: "log", text }, "*");`;
 // "threw ..." when an attempt fails at once, "nothing" when it never answers.
 const attempts = `const got = {};
   const attempt = async (name, work) => {
@@ -267,15 +203,11 @@ test(`${NAME}: code in the runner has no network`, async (t) => {
 });
 
 for (const [size, options] of Object.entries({
-  "390x844": {
-    viewport: { width: 390, height: 844 },
-    isMobile: true,
-    hasTouch: true,
-  },
-  "1280x800": { viewport: { width: 1280, height: 800 } },
+  390: { viewport: SIZES[390], isMobile: true, hasTouch: true },
+  1280: { viewport: SIZES[1280] },
 }))
   for (const theme of ["light", "dark"])
-    test(`${NAME}: the shipped page at ${size}, ${theme}`, async (t) => {
+    test(`${NAME}: the shipped page at ${size}px, ${theme}`, async (t) => {
       const context = await browser.newContext({
         ...options,
         colorScheme: theme,
@@ -309,15 +241,8 @@ for (const [size, options] of Object.entries({
       ]);
       assert.ok(views.length > 0);
       for (const view of views) {
-        const buttons = page.locator(`[data-view="${view}"]`);
-        const visible = buttons.locator("visible=true");
-        if (await visible.count()) await visible.first().click();
-        else await buttons.first().evaluate((button) => button.click());
-        await page.locator(`#${view}View`).waitFor({ timeout: 5000 });
-        await page.screenshot({
-          path: join(SHOTS, `${NAME}-${size}-${theme}-${view}.png`),
-          animations: "disabled",
-        });
+        await goTo(page, view);
+        await shot(page, `${size}-${theme}-${view}`);
         await fits(view);
       }
       assert.deepEqual(errors, []);

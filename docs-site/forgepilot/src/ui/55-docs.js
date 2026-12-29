@@ -280,6 +280,7 @@ function panelPasteSave() {
 }
 on("#addDoc", "click", panelDocAdd);
 on("#docsUrl", "keydown", (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "Enter") panelDocAdd();
 });
 on("#openPaste", "click", () =>
@@ -381,6 +382,7 @@ function panelRuleAdd() {
 }
 on("#addRule", "click", panelRuleAdd);
 on("#newRule", "keydown", (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "Enter") panelRuleAdd();
 });
 function panelRuleEditor(rule) {

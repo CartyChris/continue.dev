@@ -23,14 +23,16 @@ function sendJson(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-function sendReply(response, reply, stream) {
+async function sendReply(response, reply, stream) {
   if (reply === undefined) reply = { status: 500, error: "No reply queued" };
   if (typeof reply === "string") reply = { content: reply };
   const { status, error, content = "", tool_calls, usage } = reply;
+  const { gate, rest = "" } = reply;
   if (status) return sendJson(response, status, { error: { message: error } });
   const finish_reason = tool_calls ? "tool_calls" : "stop";
   if (!stream) {
-    const message = { role: "assistant", content, tool_calls };
+    await gate;
+    const message = { role: "assistant", content: content + rest, tool_calls };
     sendJson(response, 200, { choices: [{ message, finish_reason }], usage });
     return;
   }
@@ -40,6 +42,8 @@ function sendReply(response, reply, stream) {
       `data: ${JSON.stringify({ choices: [{ index: 0, delta, ...rest }] })}\n\n`,
     );
   for (const piece of pieces(content)) send({ content: piece });
+  if (gate) await gate;
+  for (const piece of pieces(rest)) send({ content: piece });
   (tool_calls ?? []).forEach((call, index) => {
     const { name, arguments: args } = call.function;
     const start = { ...call, index, function: { name, arguments: "" } };
@@ -56,6 +60,7 @@ function sendReply(response, reply, stream) {
 /**
  * `pages` maps a path to HTML. `replies` is the model's queue: a string, a
  * message ({ content, tool_calls, usage }) or a failure ({ status, error }).
+ * A message with a `gate`, a promise, sends its `rest` when that resolves.
  * `requests` logs everything that arrived.
  */
 export async function startServer() {
@@ -81,7 +86,7 @@ export async function startServer() {
       const path = decodeURIComponent(request.url.replace(/\?.*$/, ""));
       if (path === "/v1/chat/completions") {
         const { stream } = JSON.parse(entry.body);
-        sendReply(response, replies.shift(), stream);
+        await sendReply(response, replies.shift(), stream);
       } else if (path === "/api/tags") {
         sendJson(response, 200, { models: [{ name: MODEL }] });
       } else if (path === "/v1/models") {

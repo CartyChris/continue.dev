@@ -7,7 +7,7 @@ import { bootUi, streamResponse } from "./helpers/ui.mjs";
 const others =
   "openSheet runAgentTask editFileWithAI proposeChange insertAtCursor " +
   "openPreview openImport exportWorkspaceFile currentSelection " +
-  "currentProblems suggestModel";
+  "currentProblems suggestModel openFile";
 const stubs = `
   function icon(name) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -21,7 +21,7 @@ const stubs = `
 `;
 const standIns = `
   globalThis.calls = [];
-  for (const name of "proposeChange insertAtCursor openPreview openImport".split(" "))
+  for (const name of "proposeChange insertAtCursor openPreview openImport openFile".split(" "))
     eval(name + " = (...args) => { calls.push([name, ...args]); }");
   openSheet = (items, title) => {
     calls.push(["openSheet", title]);
@@ -274,6 +274,47 @@ test("code blocks: copy, apply to the named file, ask for a file, insert", async
   assert.equal(page.calls("proposeChange").at(-1)[1].path, "lib/new.js");
 });
 
+test("code buttons work outside the chat too", async (t) => {
+  const page = await open(t);
+  page.window.shown = page.app.run(
+    'renderMarkdown("```js src/app.js\\nlet a;\\n```", { actions: true })',
+  );
+  page.$("#arenaView").innerHTML = page.window.shown;
+  page.click('#arenaView [data-code-action="copy"]');
+  await page.tick();
+  assert.equal(page.window.navigator.clipboard.text, "let a;\n");
+  page.click('#arenaView [data-code-action="apply"]');
+  await page.tick();
+  assert.equal(page.calls("proposeChange").length, 1);
+});
+
+test("Insert says where the code went when the chat covers the editor", async (t) => {
+  const answer = () => streamResponse(["```js\nlet a;\n```"]);
+  const insert = async (page) => {
+    page.app.run('switchView("workspace")');
+    await page.send("Code");
+    page.click('#messages [data-code-action="insert"]');
+    assert.equal(page.calls("insertAtCursor").length, 1);
+    return page.$("#toast");
+  };
+  const state = { active: "src/app.js" };
+  const phone = await open(t, { answer, state });
+  const toast = await insert(phone);
+  assert.match(toast.textContent, /src\/app\.js/);
+  assert.equal(toast.querySelector("button").textContent, "Show");
+  phone.click("#toast button");
+  assert.ok(phone.$("#assistantPanel").classList.contains("collapsed"));
+  assert.equal(phone.calls("openFile")[0][1], "src/app.js");
+
+  const media = { "(min-width: 1100px)": true };
+  const wide = await insert(await open(t, { answer, state, media }));
+  assert.ok(!wide.classList.contains("show"));
+  // The editor says itself that no file is open.
+  const page = await open(t, { answer });
+  page.app.run("setFiles({})");
+  assert.ok(!(await insert(page)).classList.contains("show"));
+});
+
 test("Try again asks for the last answer anew, with the same context", async (t) => {
   const page = await open(t, {
     answer: (_body, n) => streamResponse([`Answer ${n}`]),
@@ -289,6 +330,59 @@ test("Try again asks for the last answer anew, with the same context", async (t)
     page.requests[0].messages.slice(1),
   );
   assert.match(lastText(page.requests[1]), /const app = 1;/);
+});
+
+test("Try again and Edit use the mode the message was sent in", async (t) => {
+  const page = await open(t, { state: { active: "src/app.js" } });
+  await page.app.run(
+    'sendPrompt("Fix this", { mode: "agent", items: [], images: [] })',
+  );
+  assert.equal(page.app.state.mode, "chat");
+  page.act(page.$(".msg.ai"), "retry");
+  await page.idle();
+  const modes = () =>
+    page.plain(page.calls("runAgentTask").map(([, { mode }]) => mode));
+  assert.deepEqual(modes(), ["agent", "agent"]);
+
+  page.act(page.$(".msg.user"), "edit");
+  assert.equal(
+    page.$("#chatMode").value,
+    "agent",
+    "it can be seen and changed",
+  );
+  page.click("#cancelEdit");
+  assert.equal(page.$("#chatMode").value, "chat");
+  page.act(page.$(".msg.user"), "edit");
+  await page.send("Fix that");
+  assert.deepEqual(modes(), ["agent", "agent", "agent"]);
+  assert.equal(page.$("#chatMode").value, "chat");
+  assert.equal(page.requests.length, 0);
+
+  // /review only talks, also in edit mode.
+  page.app.run('chatSetMode("edit")');
+  await page.send("/review");
+  page.act(page.$(".msg.ai.last"), "retry");
+  await page.idle();
+  page.act(page.$$(".msg.user").at(-1), "edit");
+  await page.send("Review it again");
+  assert.equal(page.requests.length, 3);
+  assert.equal(page.calls("editFileWithAI").length, 0);
+  assert.equal(page.app.state.mode, "edit");
+});
+
+test("a mode picked while editing a message is the one that is used", async (t) => {
+  const page = await open(t);
+  await page.app.run(
+    'sendPrompt("Fix this", { mode: "agent", items: [], images: [] })',
+  );
+  page.act(page.$(".msg.user"), "edit");
+  page.$("#chatMode").value = "plan";
+  page
+    .$("#chatMode")
+    .dispatchEvent(new page.window.Event("change", { bubbles: true }));
+  await page.send("Plan this");
+  assert.equal(page.calls("runAgentTask").at(-1)[1].mode, "plan");
+  assert.equal(page.app.state.mode, "plan");
 });
 
 test("a failed second try gives the first answer back", async (t) => {
@@ -544,6 +638,71 @@ test("files, pages and pictures reach every mode", async (t) => {
   }
 });
 
+test("what was attached before stays available, as it is now", async (t) => {
+  const page = await open(t);
+  await page.send("Look at @src/app.js");
+  assert.doesNotMatch(lastText(page.requests[0]), /Earlier attached/);
+  page.window.next = { ...files, "src/app.js": "const app = 'newer';\n" };
+  page.app.run("setFiles(next)");
+  await page.send("And @src/other.js?");
+  const second = lastText(page.requests[1]);
+  assert.match(second, /Earlier attached[^]*newer[^]*const other = 2/);
+  assert.equal(second.split("newer").length, 2, "once");
+  await page.send("Compare it with @src/app.js");
+  const third = lastText(page.requests[2]);
+  assert.equal(third.split("newer").length, 2, "once, though attached twice");
+  assert.match(third, /Earlier attached[^]*const other = 2/);
+  assert.deepEqual(page.plain(page.session().messages[4].ctx), ["@src/app.js"]);
+
+  // A file that is gone is left out without a word.
+  page.app.run("setFiles({})");
+  await page.send("Still there?");
+  assert.equal(lastText(page.requests[3]), "Still there?");
+  assert.equal(page.$$(".chat-notice").length, 0);
+});
+
+test("earlier attachments: the last 6 messages, a quarter of the room", async (t) => {
+  const long = "word ".repeat(12000);
+  const ctx = (name) => ({ ctx: [`@${name}`] });
+  const page = await open(t, {
+    state: {
+      files: { ...files, "long.txt": `${long}\n`.repeat(9), "old.txt": "OLD" },
+      settings: { contextSize: 20000, maxTokens: 1000 },
+      sessions: [
+        session("s1", [
+          user("1", ctx("old.txt")),
+          user("2", ctx("src/app.js")),
+          ...["3", "4", "5"].map((text) => user(text)),
+          user("6", { images: ["data:image/png;base64,AA"] }),
+          user("7", ctx("long.txt")),
+          assistant("Fine"),
+        ]),
+      ],
+      sessionId: "s1",
+    },
+  });
+  await page.send("Next");
+  const text = lastText(page.requests[0]);
+  assert.equal(typeof text, "string", "pictures are not sent again");
+  assert.match(text, /const app = 1/);
+  assert.doesNotMatch(text, /OLD/);
+  const { room } = page.app.run('({ room: contextBudget("auto") })');
+  page.window.sent = text;
+  assert.ok(page.app.run("estimateTokens(sent)") <= room / 4 + 50);
+});
+
+test("an edit gets only what is attached to it", async (t) => {
+  const page = await open(t, { state: { active: "src/app.js" } });
+  await page.send("Look at @src/other.js");
+  await page.app.run('sendPrompt("Shout", { mode: "edit" })');
+  assert.equal(page.calls("editFileWithAI")[0][2], "Shout");
+  await page.app.run('sendPrompt("Go on", { mode: "agent" })');
+  assert.match(
+    page.calls("runAgentTask")[0][1].content,
+    /Earlier attached[^]*const other = 2/,
+  );
+});
+
 test("a name that fits nothing is told, an @ in code is left alone", async (t) => {
   const page = await open(t);
   await page.send("See @nowhere.js and `@media` and\n```css\n@import x;\n```");
@@ -719,12 +878,27 @@ test("deleting a chat stops its reply, and Undo brings it back", async (t) => {
   assert.equal(page.app.state.sessions.length, 2);
 });
 
+test("a new main model sets the provider of the chat back to auto", async (t) => {
+  const page = await open(t, {
+    state: { localModel: "tiny", selectedModel: "maker/main" },
+  });
+  page.$("#chatProvider").value = "ollama";
+  page
+    .$("#chatProvider")
+    .dispatchEvent(new page.window.Event("change", { bubbles: true }));
+  assert.match(page.$("#assistantSub").textContent, /tiny/);
+  page.app.run("chatFollowMainModel()");
+  assert.equal(page.$("#chatProvider").value, "auto");
+  assert.match(page.$("#assistantSub").textContent, /maker\/main/);
+});
+
 /* ---------- the message box ---------- */
 test("Enter sends on a computer and makes a new line on a phone", async (t) => {
   const page = await open(t);
   page.type("#prompt", "One");
   assert.ok(page.press("#prompt", "Enter", { shiftKey: true }));
   assert.ok(page.press("#prompt", "Enter", { isComposing: true }));
+  assert.ok(page.press("#prompt", "Enter", { keyCode: 229 }));
   assert.equal(page.requests.length, 0);
   assert.ok(!page.press("#prompt", "Enter"));
   await page.idle();
@@ -788,10 +962,13 @@ test("commands: only at the start, run instead of sent, keep the text", async (t
   assert.match(lastText(page.requests[0]), /Review src\/app\.js/);
   assert.match(lastText(page.requests[0]), /only the names$/);
 
+  // The file that /review attached still goes along, before the message.
+  const typed = (request) =>
+    lastText(request).replace(/^Earlier attached[^]*?```\n[^]*?```\n\n/, "");
   await page.send("/tidy-up my $& files");
-  assert.equal(lastText(page.requests[1]), "Tidy my $& files well");
+  assert.equal(typed(page.requests[1]), "Tidy my $& files well");
   await page.send("/usr/bin is missing");
-  assert.equal(lastText(page.requests[2]), "/usr/bin is missing");
+  assert.equal(typed(page.requests[2]), "/usr/bin is missing");
   await page.send("/help");
   assert.equal(page.requests.length, 3);
   assert.match(page.$$(".chat-notice").at(-1).textContent, /\/tidy-up/);
@@ -904,12 +1081,20 @@ test("pictures: made smaller, shown, removable, 6 at most, sent", async (t) => {
     files: [...Array(7).fill(picture()), new File(["x"], "a.txt")],
   };
   page.$("#composer").dispatchEvent(drop);
-  assert.match(page.$("#toast").textContent, /Import/);
-  page.click("#toast button");
-  assert.equal(page.calls("openImport").length, 1);
+  const imported = () =>
+    page.plain(
+      page.calls("openImport").map(([, list]) => list.map((f) => f.name)),
+    );
+  assert.deepEqual(imported(), [["a.txt"]]);
   await page.until(() => /6 pictures/.test(page.$("#toast").textContent));
   assert.equal(page.$$("#chatThumbs img").length, 6);
   assert.ok(page.window.objectUrls.every(({ revoked }) => revoked));
+
+  // Some systems add the name of a copied file as text.
+  const notes = new File(["x"], "notes.md");
+  assert.equal(paste([notes], "notes.md"), true);
+  assert.equal(paste([notes], "a\tb"), false);
+  assert.deepEqual(imported(), [["a.txt"], ["notes.md"]]);
 
   page.click("#sendPrompt");
   await page.idle();

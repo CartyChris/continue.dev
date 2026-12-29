@@ -38,7 +38,25 @@ function contextResolve_(name, quoted, files, docs) {
   return path === null ? null : { kind: "file", id: path };
 }
 
-export function parseMentions(text, { files, docs }) {
+const contextEnd_ = /[.,;:!?)\]]/;
+
+// The few names that end in punctuation themselves, the longest first.
+function contextOdd_(files, docs) {
+  const names = docs.flatMap(({ url, title }) => [url, title]);
+  for (const path of Object.keys(files)) {
+    if (!contextEnd_.test(path.at(-1) ?? "")) continue;
+    const parts = path.split("/");
+    parts.forEach((_, i) => names.push(parts.slice(i).join("/")));
+  }
+  return names
+    .filter((name) => name && contextEnd_.test(name.at(-1)))
+    .sort((a, b) => b.length - a.length);
+}
+
+export function parseMentions(text, { files: allFiles, docs: allDocs }) {
+  const files = allFiles || {};
+  const docs = allDocs || [];
+  let odd = null;
   const items = [];
   const unknown = new Set();
   const pattern =
@@ -52,11 +70,21 @@ export function parseMentions(text, { files, docs }) {
         )
       : match[2];
     let end = start + match[0].length;
-    let found = contextResolve_(name, quoted, files || {}, docs || []);
-    while (!found && !quoted && /[.,;:!?)\]]$/.test(name)) {
-      name = name.slice(0, -1);
-      end--;
-      found = name && contextResolve_(name, false, files || {}, docs || []);
+    let found = contextResolve_(name, quoted, files, docs);
+    if (!found && !quoted && contextEnd_.test(name.at(-1))) {
+      const whole = name;
+      let size = whole.length;
+      while (size && contextEnd_.test(whole[size - 1])) size--;
+      odd ??= contextOdd_(files, docs);
+      const shorter = odd.filter(
+        ({ length }) => length > size && length < whole.length,
+      );
+      for (name of [...shorter, whole.slice(0, size)]) {
+        if (!whole.startsWith(name)) continue;
+        found = name && contextResolve_(name, false, files, docs);
+        if (found) break;
+      }
+      end -= whole.length - name.length;
     }
     if (found) items.push({ ...found, start, end });
     else if (name) unknown.add(name);
