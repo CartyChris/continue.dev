@@ -1,0 +1,203 @@
+/* Models, docs, agents, arena, history and settings */
+.panel-pair,
+.arena-picks {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+}
+:is(
+    #modelsView,
+    #docsView,
+    #agentsView,
+    #arenaView,
+    #historyView,
+    #settingsView
+  )
+  :is(.stack, .cards) {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.panel-totals {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.panel-grow {
+  flex: 1 1 200px;
+  width: auto;
+  min-width: 0;
+}
+.panel-auto {
+  width: auto;
+}
+.panel-status {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.panel-status:empty {
+  display: none;
+}
+.panel-status.bad {
+  color: var(--red);
+}
+#modelsView label,
+#docsView label,
+#agentsView label,
+#arenaView label,
+#settingsView label {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  min-width: 0;
+  font-size: 13px;
+}
+#settingsView label.panel-check,
+#modelsView label.panel-check,
+#docsView label.panel-check,
+#arenaView label.panel-check {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  font-size: 14px;
+}
+.panel-check input {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+#modelsView :is(button, input:not([type="checkbox"]), select),
+#docsView :is(button, input:not([type="checkbox"])),
+#agentsView :is(button, input, select),
+#arenaView :is(button, select),
+#historyView button,
+#settingsView :is(button, input:not([type="checkbox"]), select) {
+  min-height: 44px;
+}
+:is(
+    #modelsView,
+    #docsView,
+    #agentsView,
+    #arenaView,
+    #historyView,
+    #settingsView
+  )
+  :is(button, input[type="checkbox"]):focus-visible {
+  outline: 3px solid var(--cyan);
+  outline-offset: 2px;
+}
+.card .cardlet {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.card .cardlet p {
+  margin: 4px 0;
+}
+.panel-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.panel-line > :first-child {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.panel-off {
+  opacity: 0.6;
+}
+.panel-icon {
+  min-width: 44px;
+  padding: 8px;
+}
+.model-card,
+.arena-card {
+  min-width: 0;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.model-card p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.model-card .muted {
+  overflow-wrap: anywhere;
+}
+.panel-text {
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.panel-text pre {
+  background: #070911;
+  color: #e6ecff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.panel-text table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.arena-grid {
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, 280px), 1fr)
+  ) !important;
+}
+.arena-card.best {
+  border-color: var(--green);
+}
+.arena-answer {
+  max-height: 60dvh;
+  overflow: auto;
+}
+#costBars small {
+  overflow-wrap: anywhere;
+}
+.panel-summary {
+  max-height: 40dvh;
+  overflow: auto;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bars span {
+    transition: none;
+  }
+}
+@media (max-width: 760px) {
+  #modelsView .filterbar {
+    flex-wrap: wrap;
+  }
+}
+.panel-up .icon {
+  transform: rotate(-90deg);
+}
+.panel-down .icon {
+  transform: rotate(90deg);
+}
+:is(
+    #modelsView,
+    #docsView,
+    #agentsView,
+    #arenaView,
+    #historyView,
+    #settingsView
+  )
+  button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

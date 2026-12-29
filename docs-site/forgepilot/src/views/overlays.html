@@ -1,0 +1,24 @@
+<nav class="mobile-dock" aria-label="Views">
+  <button type="button" data-view="chat"><b aria-hidden="true">💬</b>Chat</button>
+  <button type="button" data-view="workspace"><b aria-hidden="true">💻</b>Code</button>
+  <button type="button" data-view="models"><b aria-hidden="true">🔥</b>Models</button>
+  <button type="button" data-view="agents"><b aria-hidden="true">🧩</b>Agents</button>
+  <button type="button" id="dockMore" aria-haspopup="dialog"><b aria-hidden="true">☰</b>More</button>
+</nav>
+
+<div class="toast" id="toast" role="status"></div>
+
+<dialog class="welcome" id="welcome" aria-labelledby="welcomeTitle">
+  <div class="logo"></div>
+  <h2 id="welcomeTitle">Welcome to ForgePilot</h2>
+  <p class="muted">Write, run and change code with an AI model. Which one do you want to use?</p>
+  <button type="button" class="welcome-choice" id="welcomeLocal">
+    <b>🏠 Use a local model</b>
+    <small>Runs on your computer with Ollama or LM Studio</small>
+  </button>
+  <button type="button" class="welcome-choice" id="welcomeCloud">
+    <b>☁️ Use OpenRouter</b>
+    <small>Cloud models, with your own key</small>
+  </button>
+  <button type="button" class="ghost" id="startBtn">Look around first</button>
+</dialog>

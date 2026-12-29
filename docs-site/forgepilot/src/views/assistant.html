@@ -1,0 +1,55 @@
+<!-- ============ CHAT PANEL ============ -->
+<aside class="panel assistant collapsed" id="assistantPanel" aria-label="Chat" inert>
+  <div class="assistant-head" id="assistantHead">
+    <button type="button" class="assistant-handle" id="assistantHandle" aria-label="Make the chat taller"><span></span></button>
+    <div class="assistant-name">
+      <h2 id="assistantTitle">New chat</h2>
+      <p class="subtitle" id="assistantSub"></p>
+    </div>
+    <button type="button" class="chat-icon" id="assistantNew" aria-label="New chat" title="New chat" data-icon="plus"></button>
+    <button type="button" class="chat-icon" id="assistantMore" aria-label="More for this chat" title="More for this chat" aria-haspopup="dialog" data-icon="more"></button>
+    <button type="button" class="chat-icon" id="closeAssistant" aria-label="Close the chat" title="Close the chat" data-icon="close"></button>
+  </div>
+  <div class="messages-wrap">
+    <div class="messages" id="messages" role="region" aria-label="Conversation" tabindex="0"></div>
+    <button type="button" class="secondary latest hidden" id="latestBtn">Latest</button>
+  </div>
+  <div class="composer" id="composer">
+    <p class="sr-only" id="chatStatus" role="status" aria-live="polite"></p>
+    <div class="chat-editing hidden" id="chatEditing">
+      <span>Editing an earlier message. Sending replaces what came after it.</span>
+      <button type="button" class="ghost" id="cancelEdit">Cancel</button>
+    </div>
+    <div class="composer-shell">
+      <div class="slash-menu hidden" id="slashMenu" role="listbox" aria-label="Suggestions"></div>
+      <div class="ctx-chips" id="ctxChips"></div>
+      <div class="chat-thumbs" id="chatThumbs"></div>
+      <p class="chat-warning hidden" id="visionWarning" role="status"></p>
+      <textarea id="prompt" rows="1" aria-label="Message" aria-autocomplete="list" aria-controls="slashMenu" placeholder="Ask, or type / or @"></textarea>
+    </div>
+    <div class="composer-row">
+      <button type="button" class="chat-icon" id="attachBtn" aria-label="Attach" title="Attach" aria-haspopup="dialog" data-icon="plus"></button>
+      <select id="chatMode" aria-label="Mode">
+        <option value="chat">Chat</option>
+        <option value="plan">Plan</option>
+        <option value="edit">Edit</option>
+        <option value="agent">Agent</option>
+      </select>
+      <select id="chatProvider" aria-label="Provider">
+        <option value="auto">Auto</option>
+        <option value="ollama">Local</option>
+        <option value="openrouter">Cloud</option>
+      </select>
+      <span class="chat-space"></span>
+      <button type="button" class="chat-icon danger hidden" id="stopBtn" aria-label="Stop" title="Stop" data-icon="stop"></button>
+      <button type="button" class="chat-icon hidden" id="micBtn" aria-label="Speak" title="Speak" aria-pressed="false" data-icon="mic"></button>
+      <button type="button" class="primary" id="sendPrompt" aria-label="Send" title="Send" data-icon="send"></button>
+    </div>
+    <div class="chat-meter hidden" id="chatMeter">
+      <span id="chatMeterText"></span>
+      <button type="button" class="ghost hidden" id="shortenBtn">Shorten this chat</button>
+      <div class="chat-meter-bar" aria-hidden="true"><span id="chatMeterBar"></span></div>
+    </div>
+    <input type="file" id="imageInput" class="hidden" accept="image/*" multiple aria-label="Pictures to attach" />
+  </div>
+</aside>

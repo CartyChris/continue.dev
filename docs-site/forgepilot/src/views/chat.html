@@ -1,0 +1,46 @@
+<!-- CHAT VIEW: the home screen -->
+<section class="view" id="chatView">
+  <div class="card chat-start">
+    <header><span>What do you want to do?</span></header>
+    <div class="scroll stack">
+      <div class="modebar" role="group" aria-label="Mode">
+        <button type="button" class="mode" data-mode="chat">💬 Chat<br /><span class="muted">talk about code</span></button>
+        <button type="button" class="mode" data-mode="plan">🗺️ Plan<br /><span class="muted">changes nothing</span></button>
+        <button type="button" class="mode" data-mode="edit">✏️ Edit<br /><span class="muted">the open file</span></button>
+        <button type="button" class="mode" data-mode="agent">🤖 Agent<br /><span class="muted">does the work</span></button>
+      </div>
+      <div class="chat-providers">
+        <label class="chip"><input type="radio" name="provider" value="ollama" /> 🏠 Local model</label>
+        <label class="chip"><input type="radio" name="provider" value="openrouter" /> ☁️ OpenRouter</label>
+      </div>
+      <textarea id="mainPrompt" rows="3" aria-label="Your message" placeholder="Ask a question, or say what to build"></textarea>
+      <div class="ctx-chips" id="homeChips"></div>
+      <button type="button" class="primary" id="sendMain">Send</button>
+      <div class="chat-suggest hidden" id="chatSuggest">
+        <p class="muted" id="autoAnalysis" role="status"></p>
+        <button type="button" class="ghost" id="useSuggested">Use it</button>
+      </div>
+    </div>
+  </div>
+  <div class="card chat-recent">
+    <header><span>Recent chats</span><button type="button" class="ghost" data-quick="newchat">New chat</button></header>
+    <div class="scroll stack">
+      <input type="search" id="chatSearch" aria-label="Search chats" placeholder="Search chats" autocomplete="off" />
+      <div id="chatSessions"></div>
+    </div>
+  </div>
+  <div class="card chat-quick">
+    <header>Quick actions</header>
+    <div class="scroll">
+      <div class="chat-quick-grid">
+        <button type="button" class="quick" data-quick="html">🌐 Make an HTML app</button>
+        <button type="button" class="quick" data-quick="agent">🤖 Open the agent</button>
+        <button type="button" class="quick" data-quick="arena">🥊 Compare models</button>
+        <button type="button" class="quick" data-quick="import">📎 Import files</button>
+        <button type="button" class="quick" data-quick="preview">👁️ Preview the page</button>
+        <button type="button" class="quick" data-quick="share">📤 Share this chat</button>
+        <button type="button" class="quick" data-quick="rules">📜 Edit rules</button>
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,34 @@
+<section class="view hidden" id="docsView">
+  <div class="card tall">
+    <header><span>Reference pages</span><span id="docsState"></span></header>
+    <div class="scroll stack">
+      <p class="muted">Add a page and its text can be used in your chats.</p>
+      <div class="row">
+        <input id="docsUrl" class="panel-grow" type="url" placeholder="https://…" aria-label="Web address" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <button type="button" class="primary" id="addDoc">Add page</button>
+        <button type="button" class="secondary" id="openPaste" aria-expanded="false">Paste text</button>
+      </div>
+      <p class="panel-status" id="docsStatus" role="status"></p>
+      <div class="cardlet stack hidden" id="pasteCard">
+        <label>Title <input id="pasteTitle" autocomplete="off" /></label>
+        <label>Text <textarea id="pasteText" rows="6"></textarea></label>
+        <div class="row">
+          <button type="button" class="primary" id="savePaste">Save text</button>
+          <button type="button" class="ghost" id="cancelPaste">Cancel</button>
+        </div>
+      </div>
+      <div class="cards" id="docsList"></div>
+    </div>
+  </div>
+  <div class="card">
+    <header><span>Rules</span><span id="rulesState"></span></header>
+    <div class="scroll stack">
+      <p class="muted">Rules that are on are sent with every request.</p>
+      <div class="row">
+        <input id="newRule" class="panel-grow" placeholder="For example: use TypeScript" aria-label="New rule" />
+        <button type="button" class="secondary" id="addRule">Add rule</button>
+      </div>
+      <div class="cards" id="rulesList"></div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <!-- Previews run in srcdoc frames. frame-src 'none' keeps them from moving to a web address. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="frame-src 'none'; object-src 'none'; base-uri 'none'"
+    />
+    <meta name="theme-color" content="#080b16" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta
+      name="description"
+      content="ForgePilot Local: a single-file, iOS-first AI coding workbench with the full Continue.dev feature set — Chat, Edit, Agent, Autocomplete, Docs, custom agents, rules, context providers, streaming, tool calling and more. Runs against Ollama locally or OpenRouter cloud."
+    />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <title>ForgePilot Local — Continue.dev AI Workbench</title>
+    <style>
+/*__STYLES__*/
+    </style>
+  </head>
+  <body>
+    <div class="app" id="appRoot">
+      <!--include views/sidebar.html-->
+
+      <!-- ============ WORKSPACE (main column) ============ -->
+      <main class="panel workspace" id="workspacePanel">
+        <div class="topbar">
+          <h2 id="viewTitle">Chat</h2>
+          <div class="tabs">
+            <button type="button" class="pill" id="miniModel"><span>Model</span></button>
+            <button type="button" class="pill" id="miniProvider"><span>Local</span></button>
+            <button type="button" class="pill" id="miniMode"><span>Chat</span></button>
+          </div>
+          <div class="toolbar">
+            <button type="button" class="secondary danger hidden" id="topStop" aria-label="Stop" data-icon="stop"><span class="wide-only">Stop</span></button>
+            <button type="button" class="secondary" id="paletteBtn" aria-label="Search everything" title="Search everything (Ctrl or Cmd+K)" data-icon="search"></button>
+            <button type="button" class="secondary" id="newChatBtn" aria-label="New chat" title="New chat" data-icon="plus"><span class="wide-only">New chat</span></button>
+            <button type="button" class="primary" id="toggleAssistant" aria-label="Show or hide the assistant" title="Assistant (Ctrl or Cmd+J)">✨</button>
+          </div>
+        </div>
+
+        <!--include views/chat.html-->
+
+        <!--include views/models.html-->
+
+        <!--include views/workspace.html-->
+
+        <!--include views/arena.html-->
+
+        <!--include views/docs.html-->
+
+        <!--include views/agents.html-->
+
+        <!--include views/history.html-->
+
+        <!--include views/settings.html-->
+
+        <div class="status">
+          <span class="dot" id="statusDot"></span>
+          <span id="statusText" role="status" aria-live="polite">Ready</span>
+        </div>
+      </main>
+
+      <!--include views/assistant.html-->
+    </div>
+
+    <!--include views/overlays.html-->
+
+    <script>
+/*__SCRIPT__*/
+    </script>
+  </body>
+</html>

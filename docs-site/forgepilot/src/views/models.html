@@ -1,0 +1,56 @@
+<section class="view hidden" id="modelsView">
+  <div class="card wide tall">
+    <header><span>Models</span><span id="catalogState" role="status"></span></header>
+    <div class="scroll stack" id="modelsScroll">
+      <div class="panel-pair">
+        <div class="cardlet stack" id="keyCard">
+          <strong>OpenRouter</strong>
+          <div class="row" id="keyHeld">
+            <span id="keyEnding"></span>
+            <button type="button" class="secondary" id="testKey">Test key</button>
+            <button type="button" class="secondary" id="replaceKey">Replace</button>
+            <button type="button" class="ghost danger" id="clearKey">Forget</button>
+          </div>
+          <div class="row" id="keyForm">
+            <input id="openRouterKey" class="panel-grow" type="password" placeholder="sk-or-v1-…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="OpenRouter key" />
+            <button type="button" class="primary" id="saveKey">Save key</button>
+            <button type="button" class="ghost" id="cancelKey">Cancel</button>
+          </div>
+          <label class="panel-check"><input id="rememberKey" type="checkbox" /> <span>Remember on this device</span></label>
+          <p class="muted">A remembered key is stored unencrypted in this browser. Anyone who can use this browser can read it. Otherwise it is gone when you close or reload the page.</p>
+          <p class="muted hidden" id="sharedAddress">Other pages on this address can read a remembered key.</p>
+          <p class="panel-status" id="keyStatus" role="status"></p>
+        </div>
+        <div class="cardlet stack">
+          <strong>Local model</strong>
+          <label>Address of Ollama, LM Studio or a similar server
+            <input id="ollamaUrl" placeholder="http://127.0.0.1:11434" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          </label>
+          <div class="row">
+            <button type="button" class="chip" data-local-port="11434">Ollama</button>
+            <button type="button" class="chip" data-local-port="1234">LM Studio</button>
+          </div>
+          <button type="button" class="primary" id="detectLocal">Detect local models</button>
+          <p class="panel-status" id="localStatus" role="status"></p>
+        </div>
+      </div>
+      <div class="cardlet stack">
+        <strong>Your choices</strong>
+        <div class="stack" id="modelRoles"></div>
+      </div>
+      <div class="row">
+        <input id="modelSearch" class="panel-grow" type="search" placeholder="Search by name or description" aria-label="Search models" autocomplete="off" autocapitalize="off" />
+        <select id="modelSort" class="panel-auto" aria-label="Sort models">
+          <option value="newest">Newest</option>
+          <option value="cheapest">Cheapest</option>
+          <option value="context">Largest context</option>
+        </select>
+        <button type="button" class="secondary" id="connectOpenRouter">Refresh list</button>
+      </div>
+      <div class="filterbar" id="modelFilters" role="group" aria-label="Show only"></div>
+      <p class="muted" id="modelCountLine" role="status"></p>
+      <div class="model-grid" id="modelGrid"></div>
+      <button type="button" class="secondary" id="moreModels">Show more</button>
+    </div>
+  </div>
+</section>

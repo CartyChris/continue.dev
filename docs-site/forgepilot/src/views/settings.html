@@ -1,0 +1,70 @@
+<section class="view hidden" id="settingsView">
+  <div class="card wide tall">
+    <header><span>Settings</span></header>
+    <div class="scroll stack">
+      <h3>Model</h3>
+      <div class="settings-grid">
+        <label>Main model <select id="primaryModel"></select></label>
+        <label>Fallback model <select id="fallbackModel"></select></label>
+        <label>Autocomplete model <select id="autocompleteModel"></select></label>
+        <label>Judge model <select id="judgeModel"></select></label>
+        <label>When the main model fails
+          <select id="fallbackBehavior"><option value="ask">Ask me</option><option value="auto-fallback">Use the fallback model</option><option value="stop">Stop</option></select>
+        </label>
+        <label>Suggest models by
+          <select id="routingPref"><option value="quality">Quality</option><option value="latency">Speed</option><option value="price">Price</option><option value="privacy">Privacy (local only)</option></select>
+        </label>
+        <label>Thinking effort
+          <select id="reasoningLevel"><option value="off">Off</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="maximum">Maximum</option></select>
+        </label>
+        <label>Longest answer, in tokens <input id="maxTokens" type="number" inputmode="numeric" step="1" /></label>
+        <label>Most context to send, in tokens <input id="contextSize" type="number" inputmode="numeric" step="1" /></label>
+        <label>Temperature (0 is steady, 2 is wild) <input id="temperature" type="number" inputmode="decimal" step="0.1" /></label>
+        <label>Top P <input id="topP" type="number" inputmode="decimal" step="0.05" /></label>
+        <label>Top K <input id="topK" type="number" inputmode="numeric" step="1" /></label>
+        <label>Seed (0 is random) <input id="seedValue" type="number" inputmode="numeric" step="1" /></label>
+        <label class="panel-check"><input id="streamResponses" type="checkbox" /> <span>Show answers while they are written</span></label>
+      </div>
+      <h3>Agent and safety</h3>
+      <div class="settings-grid">
+        <label class="panel-check"><input id="allowWrites" type="checkbox" /> <span>Let the agent change files</span></label>
+        <label class="panel-check"><input id="previewNetwork" type="checkbox" /> <span>Allow internet in previews</span></label>
+        <label>Reading files <select id="policyRead"><option value="auto">Automatic</option><option value="ask">Ask me</option><option value="off">Never</option></select></label>
+        <label>Changing files <select id="policyWrite"><option value="auto">Automatic</option><option value="ask">Ask me</option><option value="off">Never</option></select></label>
+        <label>Running code <select id="policyRun"><option value="auto">Automatic</option><option value="ask">Ask me</option><option value="off">Never</option></select></label>
+        <label>Most steps in one run <input id="maxSteps" type="number" inputmode="numeric" step="1" /></label>
+        <label>Spending limit per chat, in dollars (0 is no limit) <input id="spendLimit" type="number" inputmode="decimal" step="0.1" /></label>
+      </div>
+      <h3>Editor</h3>
+      <div class="settings-grid">
+        <label>Text size <input id="fontSize" type="number" inputmode="numeric" step="1" /></label>
+        <label class="panel-check"><input id="syntaxHl" type="checkbox" /> <span>Colour the code</span></label>
+        <label class="panel-check"><input id="wrapLines" type="checkbox" /> <span>Wrap long lines</span></label>
+        <label class="panel-check"><input id="autoTest" type="checkbox" /> <span>Check JavaScript after the assistant changes it</span></label>
+      </div>
+      <h3>App</h3>
+      <div class="settings-grid">
+        <label>Theme <select id="themePref"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+        <label>Keep chats
+          <select id="retention"><option value="session">Only the open one</option><option value="30 days">30 days</option><option value="forever">Forever</option></select>
+        </label>
+        <label class="panel-check"><input id="animations" type="checkbox" /> <span>Animations</span></label>
+        <label class="panel-check"><input id="hapticsToggle" type="checkbox" /> <span>Vibrate on taps, where the phone can</span></label>
+      </div>
+      <h3>Data</h3>
+      <div class="stack">
+        <p class="panel-status" id="storageUse" role="status"></p>
+        <div class="row">
+          <button type="button" class="secondary" id="persistStorage">Protect my data</button>
+          <button type="button" class="secondary" id="dataExport">Export workspace</button>
+          <button type="button" class="secondary" id="dataExportZip">Export files as zip</button>
+          <button type="button" class="secondary" id="dataImport">Import</button>
+        </div>
+        <p class="muted">Protecting asks the browser not to clear this page's data when space runs low.</p>
+        <div class="row">
+          <button type="button" class="ghost danger" id="deleteEverything">Delete everything on this device</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
